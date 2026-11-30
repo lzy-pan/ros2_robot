@@ -8,7 +8,7 @@
 #      —— 其余节点（amcl/planner/controller/bt_navigator/behavior/waypoint/velocity_smoother）。
 #
 # 相对官方默认的改动：
-#   - 代价地图改用多边形 footprint（0.44 × 0.4678 m），inflation_radius 0.25、
+#   - 代价地图改用多边形 footprint（0.44 × 0.4678 m），inflation_radius 0.30、
 #     cost_scaling_factor 3.0（0.25 是 Nav2 要求的下限：必须 ≥ 内切半径 0.23，
 #     否则膨胀层退化为"硬墙"、DWB 无法平滑绕行）；
 #   - controller_server FollowPath：max_vel_x 0.3、max_vel_theta 1.5、
@@ -244,7 +244,7 @@ local_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
-        inflation_radius: 0.25
+        inflation_radius: 0.30        # 必须 >= 内切半径 0.28（footprint 0.44x0.4678 + padding 0.06）
       voxel_layer:
         plugin: "nav2_costmap_2d::VoxelLayer"
         enabled: True
@@ -300,7 +300,7 @@ global_costmap:
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
-        inflation_radius: 0.25
+        inflation_radius: 0.30        # 必须 >= 内切半径 0.28（footprint 0.44x0.4678 + padding 0.06）
       always_send_full_costmap: True
 
 map_server:

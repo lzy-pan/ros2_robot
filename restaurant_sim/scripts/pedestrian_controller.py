@@ -30,8 +30,8 @@ import random
 import rclpy
 from rclpy.node import Node
 from rclpy.parameter import Parameter
-from gazebo_msgs.srv import SpawnEntity, SetModelState
-from gazebo_msgs.msg import ModelState
+from gazebo_msgs.srv import SpawnEntity, SetEntityState
+from gazebo_msgs.msg import EntityState
 from geometry_msgs.msg import Pose, Point, Quaternion, Twist, PoseStamped
 from nav_msgs.msg import Odometry
 from std_msgs.msg import Header
@@ -128,7 +128,7 @@ class PedestrianController(Node):
             self.model_xml = f.read()
 
         self.spawn_cli = self.create_client(SpawnEntity, '/spawn_entity')
-        self.set_state_cli = self.create_client(SetModelState, '/gazebo/set_model_state')
+        self.set_state_cli = self.create_client(SetEntityState, '/set_entity_state')
 
         # id -> cmd_vel publisher / gt_pose publisher
         self.pubs = {}
@@ -223,15 +223,15 @@ class PedestrianController(Node):
 
     def _teleport(self, name, x, y, yaw):
         if not self.set_state_cli.service_is_ready():
-            self.get_logger().warn('set_model_state 服务不可用，跳过传送')
+            self.get_logger().warn('set_entity_state 服务不可用，跳过传送')
             return
-        req = SetModelState.Request()
-        req.model_state = ModelState()
-        req.model_state.model_name = name
-        req.model_state.pose = Pose(
+        req = SetEntityState.Request()
+        req.state = EntityState()
+        req.state.name = name
+        req.state.pose = Pose(
             position=Point(x=x, y=y, z=0.0),
             orientation=quat_from_yaw(0.0))
-        req.model_state.reference_frame = 'world'
+        req.state.reference_frame = 'world'
         self.set_state_cli.call_async(req)
 
     def step(self):

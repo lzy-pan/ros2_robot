@@ -25,10 +25,10 @@ import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
 from nav2_msgs.action import NavigateToPose
-from gazebo_msgs.srv import SetModelState
-from gazebo_msgs.msg import ModelState
+from nav2_msgs.srv import ClearEntireCostmap
+from gazebo_msgs.srv import SetEntityState
+from gazebo_msgs.msg import EntityState
 from geometry_msgs.msg import Pose, Point, Quaternion, PoseStamped, PoseWithCovarianceStamped
-from std_srvs.srv import Empty
 
 from params import (
     L9, TASKS, MAP_TO_WORLD_OFFSET, XY_GOAL_TOLERANCE,
@@ -97,9 +97,11 @@ class ExperimentRunner(MetricsCollector):
         super().__init__(pedestrian_ids)
 
         self._client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
-        self._set_state = self.create_client(SetModelState, '/gazebo/set_model_state')
-        self._clear_local = self.create_client(Empty, '/local_costmap/clear_entirely_local_costmap')
-        self._clear_global = self.create_client(Empty, '/global_costmap/clear_entirely_global_costmap')
+        self._set_state = self.create_client(SetEntityState, '/set_entity_state')
+        self._clear_local = self.create_client(
+            ClearEntireCostmap, '/local_costmap/clear_entirely_local_costmap')
+        self._clear_global = self.create_client(
+            ClearEntireCostmap, '/global_costmap/clear_entirely_global_costmap')
         self._initpose_pub = self.create_publisher(PoseWithCovarianceStamped, 'initialpose', 10)
 
         self._action_wait = 5.0
@@ -109,17 +111,19 @@ class ExperimentRunner(MetricsCollector):
     # ------------------------------------------------------------------
     def teleport_robot(self, map_x, map_y, yaw=0.0):
         if not self._set_state.service_is_ready():
-            self.get_logger().error('set_model_state 服务不可用')
+            self._set_state.wait_for_service(timeout_sec=5.0)
+        if not self._set_state.service_is_ready():
+            self.get_logger().error('set_entity_state 服务不可用')
             return False
-        req = SetModelState.Request()
-        req.model_state = ModelState()
-        req.model_state.model_name = 'diff_chassis'
-        req.model_state.pose = Pose(
+        req = SetEntityState.Request()
+        req.state = EntityState()
+        req.state.name = 'diff_chassis'
+        req.state.pose = Pose(
             position=Point(x=map_x + MAP_TO_WORLD_OFFSET[0],
                            y=map_y + MAP_TO_WORLD_OFFSET[1],
                            z=0.05),
             orientation=Quaternion(x=0.0, y=0.0, z=math.sin(yaw / 2.0), w=math.cos(yaw / 2.0)))
-        req.model_state.reference_frame = 'world'
+        req.state.reference_frame = 'world'
         fut = self._set_state.call_async(req)
         rclpy.spin_until_future_complete(self, fut, timeout_sec=3.0)
         return fut.done() and fut.result() is not None and fut.result().success
@@ -133,23 +137,22 @@ class ExperimentRunner(MetricsCollector):
             x=0.0, y=0.0, z=math.sin(yaw / 2.0), w=math.cos(yaw / 2.0))
         # 小协方差：起始位姿已知
         c = 0.05 * 0.05
-        msg.pose.covariance = [c, 0, 0, 0, 0, 0,
-                               0, c, 0, 0, 0, 0,
-                               0, 0, 0, 0, 0, 0,
-                               0, 0, 0, 0.05 * 0.05, 0, 0,
-                               0, 0, 0, 0, 0.05 * 0.05, 0,
-                               0, 0, 0, 0, 0, 0.05 * 0.05]
+        cov = [0.0] * 36
+        for i in (0, 7, 14, 21, 28, 35):
+            cov[i] = c
+        msg.pose.covariance = cov
         self._initpose_pub.publish(msg)
 
     def clear_costmaps(self):
         for cli, name in ((self._clear_local, 'local'), (self._clear_global, 'global')):
             if cli.service_is_ready():
-                cli.call_async(Empty.Request())
+                cli.call_async(ClearEntireCostmap.Request())
             else:
                 self.get_logger().warn(f'{name} costmap clear 服务不可用')
 
     def reset_robot(self, map_x, map_y, yaw=0.0, settle=2.0):
-        self.teleport_robot(map_x, map_y, yaw)
+        if not self.teleport_robot(map_x, map_y, yaw):
+            raise RuntimeError('复位失败：/set_entity_state 不可用')
         self.send_initial_pose(map_x, map_y, yaw)
         self.clear_costmaps()
         # 等待 AMCL 收敛 + TF 稳定
@@ -196,7 +199,12 @@ class ExperimentRunner(MetricsCollector):
         sim_t1 = self.sim_time
         wall_t1 = self.wall_time
         sim_dur = (sim_t1 - sim_t0) if (sim_t0 is not None and sim_t1 is not None) else float('nan')
-        status = 'SUCCEEDED' if gh.status == 4 else f'STATUS_{gh.status}'
+        # 终态状态码取自 result 响应；gh.status 实测可能滞后在 EXECUTING(2)
+        resp = result_future.result()
+        code = getattr(resp, 'status', None)
+        if code is None:
+            code = gh.status
+        status = 'SUCCEEDED' if code == 4 else f'STATUS_{code}'
         m = self.metrics(sim_t0, sim_t1, wall_t0, wall_t1)
         return status, sim_dur, m
 
@@ -212,6 +220,9 @@ def main():
     parser.add_argument('--pedestrians', default='1,2,3')
     parser.add_argument('--output', default='results/pilot.csv')
     parser.add_argument('--settle', type=float, default=2.0)
+    parser.add_argument('--baseline', action='store_true',
+                        help='不套用 L9 因子，使用 nav2_params.yaml 当前参数（pilot 验证）')
+    parser.add_argument('--append', action='store_true', help='追加写入已有 CSV')
     args = parser.parse_args()
 
     if args.discover:
@@ -222,7 +233,11 @@ def main():
     task = next((t for t in TASKS if t['id'] == args.task), TASKS[0])
     pids = [int(x) for x in args.pedestrians.split(',') if x.strip()]
 
-    combos = list(range(len(L9))) if args.all else ([args.combo] if args.combo is not None else [0])
+    if args.baseline:
+        # pilot：不套用因子，直接用 nav2_params.yaml 当前参数
+        combos = [-1]
+    else:
+        combos = list(range(len(L9))) if args.all else ([args.combo] if args.combo is not None else [0])
 
     rclpy.init()
     runner = ExperimentRunner(pids)
@@ -231,7 +246,8 @@ def main():
     # 等待首帧数据
     for _ in range(50):
         rclpy.spin_once(runner, timeout_sec=0.1)
-        if runner.amcl is not None and runner.odom is not None and runner.sim_time is not None:
+        if (runner.amcl is not None and runner.odom is not None
+                and runner.gt is not None and runner.sim_time is not None):
             break
 
     os.makedirs(os.path.dirname(args.output) or '.', exist_ok=True)
@@ -240,27 +256,34 @@ def main():
         'task', 'repeat', 'seed',
         'status', 'success', 'duration_sim_s',
         'min_ped_dist_m', 'collision',
+        'min_ped_dist_p1', 'min_ped_dist_p2', 'min_ped_dist_p3',
         'pos_err_mean_m', 'pos_err_max_m',
         'yaw_err_mean_deg', 'yaw_err_max_deg',
         'osc_count', 'rtf',
     ]
-    out = open(args.output, 'w', newline='')
+    has_header = (args.append and os.path.exists(args.output)
+                  and os.path.getsize(args.output) > 0)
+    out = open(args.output, 'a' if args.append else 'w', newline='')
     writer = csv.DictWriter(out, fieldnames=fieldnames)
-    writer.writeheader()
+    if not has_header:
+        writer.writeheader()
 
     for cidx in combos:
-        row = L9[cidx]
-        combo = combo_from_row(row)
-        print(f'\n===== 组合 {cidx}：v_p={combo["v_p"]} r_inf={combo["r_inf"]} '
-              f'w_obs={combo["w_obs"]} t_fwd={combo["t_fwd"]} =====')
-
-        # 应用 Nav2 参数
-        pm.apply_combo(combo)
+        if cidx < 0:
+            combo = {'v_p': 0.25, 'r_inf': 0.30, 'w_obs': '中', 't_fwd': 2.5}
+            print('\n===== baseline（不套用 L9 因子） =====')
+        else:
+            row = L9[cidx]
+            combo = combo_from_row(row)
+            print(f'\n===== 组合 {cidx}：v_p={combo["v_p"]} r_inf={combo["r_inf"]} '
+                  f'w_obs={combo["w_obs"]} t_fwd={combo["t_fwd"]} =====')
+            # 应用可动态修改的参数（膨胀层）；DWB 静态参数由启动文件注入
+            pm.apply_combo(combo)
         # 统一行人速度（v_p 因子）
         pm.set_pedestrian_speed(combo['v_p'])
 
         for r in range(args.repeats):
-            seed = args.seed_base + cidx * args.repeats + r
+            seed = args.seed_base + max(cidx, 0) * args.repeats + r
             pm.reseed_pedestrians(seed)
             runner.reset_robot(*task['start'][:2], yaw=task['start'][2], settle=args.settle)
 
@@ -277,6 +300,9 @@ def main():
                 'duration_sim_s': round(sim_dur, 2) if not math.isnan(sim_dur) else '',
                 'min_ped_dist_m': round(m.get('min_ped_dist', float('nan')), 4),
                 'collision': int(m.get('collision', False)),
+                'min_ped_dist_p1': round(m.get('min_ped_dist_p1', float('nan')), 4),
+                'min_ped_dist_p2': round(m.get('min_ped_dist_p2', float('nan')), 4),
+                'min_ped_dist_p3': round(m.get('min_ped_dist_p3', float('nan')), 4),
                 'pos_err_mean_m': round(m.get('pos_err_mean', 0), 4),
                 'pos_err_max_m': round(m.get('pos_err_max', 0), 4),
                 'yaw_err_mean_deg': round(m.get('yaw_err_mean_deg', 0), 3),
@@ -289,6 +315,15 @@ def main():
             print(f'  repeat {r} seed={seed} -> {status} '
                   f'dur={rec["duration_sim_s"]}s min_dist={rec["min_ped_dist_m"]}m '
                   f'coll={rec["collision"]} succ={success}')
+            if os.environ.get('DUMP_TRAJ'):
+                import csv as _csv
+                path = f'/tmp/traj_{cidx}_{task["id"]}_{r}.csv'
+                with open(path, 'w', newline='') as tf:
+                    w = _csv.writer(tf)
+                    w.writerow(['t', 'amcl_x', 'amcl_y', 'amcl_yaw',
+                                'robot_x', 'robot_y', 'robot_yaw', 'wz', 'min_dist'])
+                    w.writerows(runner.samples)
+                print(f'    轨迹已写入 {path}')
 
     out.close()
     print(f'\n已写入 {args.output}')

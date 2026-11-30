@@ -6,7 +6,7 @@
 
 - **差速底盘**：SolidWorks 模型转 URDF，完成 ROS 1 → ROS 2 迁移；2D 激光（360 线 / 10 m）与 IMU
 - **餐厅场景**：约 9.4 m × 10 m，含桌椅、吧台与 1.65–2.5 m 通道
-- **动态行人**：3 名行人按固定路线往返，速度 0.25 m/s（低于机器人 0.3 m/s），路线与机器人车道横向错开 0.5–0.7 m；礼让默认关闭（可配置）
+- **动态行人**：3 名行人按固定路线平行往返，速度 0.25 m/s（低于机器人 0.3 m/s），主通道 1 人、桌-吧台走廊 2 人，与本车道横向错开 0.95–1.5 m；礼让默认关闭（可配置）
 - **建图**：`slam_toolbox` online_async，静态清场建图并保存
 - **导航**：Nav2 全栈，局部避障为 6 × 6 m 滚动窗口 + DWB（DWA 类）规划器
 - **实验**：Taguchi L9(3⁴) 正交表，9 组 × 5 次 × 3 类任务，自动采集成功率 / 最小安全距离 / 耗时 / 定位误差 / RTF
@@ -118,11 +118,19 @@ MPPI 配置在 `config/mppi_overrides.yaml`，启动时会深度合并进 `nav2_
 
 ### 5. 实验复现
 
-需先启动第 4 步的仿真与 Nav2（不要关闭），再另开终端：
+一键运行（自动逐组重启 Nav2，结果写入 `results/l9.csv`）：
+
+```bash
+source /opt/ros/humble/setup.bash && source install/setup.bash
+python3 experiments/run_l9.py --pilot          # 先验收：基线 3 任务 × 5 次
+python3 experiments/run_l9.py --all            # L9 全量：9 组 × 3 任务 × 5 次
+```
+
+也可对已启动的仿真单独跑（不要关闭仿真）：
 
 ```bash
 python3 experiments/run_experiment.py --all --repeats 5 --task straight_channel \
-        --output experiments/results/l9_straight.csv
+        --output results/l9_straight.csv
 ```
 
 | 参数 | 说明 |
@@ -131,8 +139,16 @@ python3 experiments/run_experiment.py --all --repeats 5 --task straight_channel 
 | `--repeats` | 每组合重复次数（默认 5） |
 | `--task` | `straight_channel` / `corner` / `narrow_passage` |
 | `--seed-base` | 行人随机化种子基数（可复现） |
+| `--baseline` | 不套用因子，使用 `nav2_params.yaml` 当前参数（pilot） |
 
-采集指标：导航成功率、最小行人距离、任务耗时、定位误差（对比 Gazebo 真值）、重规划/振荡次数、RTF。
+采集指标：导航成功率、最小行人距离（足印到行人中心 − 半径 0.22 m，取 `/model_states` 真值）、任务耗时、定位误差（AMCL 与真值对比）、振荡次数、RTF。
+
+## 实验结果（L9，135 次）
+
+- 总成功率 **88.1%**（119/135），碰撞 15 次；直通道 100% / 拐角 73.3% / 窄通道 91.1%
+- 主效应排序：行人速度 `v_p`（R=0.222）> 前向仿真时长 `t_fwd`（0.156）> 障碍权重 `w_obs`（0.089）> 膨胀半径 `r_inf`（0.067）
+- 推荐组合（低速送餐折中）：`v_p` 0.25 m/s、`r_inf` 0.40 m、`w_obs` 中、`t_fwd` 2.0 s
+- 明细见 [docs/任务规划书.md](docs/任务规划书.md) 阶段五、`results/l9.csv`、`results/l9_heatmap.png`
 
 ## 关键参数
 
@@ -140,7 +156,7 @@ python3 experiments/run_experiment.py --all --repeats 5 --task straight_channel 
 |---|---|---|
 | 机器人足印 | 0.44 × 0.4678 m | `nav2_params.yaml` |
 | 最大线速度 | 0.3 m/s | `nav2_params.yaml`（DWB + velocity_smoother） |
-| 膨胀半径 / 代价缩放 | 0.25 m / 3.0 | `nav2_params.yaml` |
+| 膨胀半径 / 代价缩放 | 0.30 m / 3.0 | `nav2_params.yaml` |
 | 局部代价地图 | 6 × 6 m | `nav2_params.yaml` |
 | DWB `sim_time` / `BaseObstacle.scale` | 2.5 s / 0.30 | `nav2_params.yaml` |
 | 行人速度 / 礼让 | 0.25 m/s / 默认关闭 | `scenarios.yaml` |
@@ -150,10 +166,11 @@ python3 experiments/run_experiment.py --all --repeats 5 --task straight_channel 
 ## 已知局限
 
 - 行人为圆柱 + 运动学刚体，无步态与真实接触动力学，礼让默认关闭；
-- 2D 激光只覆盖前方，正后方行人不可观测，依赖行人路线与车道错开规避追尾；
+- 2D 激光只覆盖前方，正后方行人不可观测，依赖行人路线与车道横向错开 0.95–1.5 m 规避追尾；
 - 仅一套餐厅布局，长直对称走廊下 AMCL 沿走廊有约 1.2 m 纵向漂移；
 - L9 正交表只能估计主效应，每组 5 次不做显著性检验，结论为工程趋势；
-- 碰撞用距离阈值判定（足迹与行人中心 < 0.44 m），未做物理接触仿真；
+- 碰撞按足印多边形与行人半径（0.22 m）重叠判定（未做物理接触仿真），位姿优先取 `/model_states` 真值；
+- 开阔场地下全局规划可能走对角线、斜穿主通道行人泳道，转弯时偶有 1–2 cm 轻擦（pilot 15 次中 2 次）；
 - 未做实车动力学标定。
 
 ## 文档

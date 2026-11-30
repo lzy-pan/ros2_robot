@@ -14,17 +14,18 @@
 # t_fwd: DWB 前向仿真时长 sim_time（s）
 
 FACTORS = {
-    'v_p':   {'label': '行人速度',          'levels': [0.3, 0.6, 1.0], 'unit': 'm/s'},
-    'r_inf': {'label': '膨胀半径',          'levels': [0.25, 0.35, 0.45], 'unit': 'm'},
+    'v_p':   {'label': '行人速度',          'levels': [0.15, 0.25, 0.35], 'unit': 'm/s'},
+    'r_inf': {'label': '膨胀半径',          'levels': [0.30, 0.40, 0.50], 'unit': 'm'},
     'w_obs': {'label': '障碍代价权重',      'levels': ['低', '中', '高']},
-    't_fwd': {'label': '前向仿真时长',      'levels': [1.0, 1.5, 2.0], 'unit': 's'},
+    't_fwd': {'label': '前向仿真时长',      'levels': [2.0, 2.5, 3.0], 'unit': 's'},
 }
 
 # w_obs 水平 → (cost_scaling_factor, BaseObstacle.scale)
+# 基线（nav2_params.yaml）恰好是"中"：3.0 / 0.30
 W_OBS_MAP = {
-    '低': {'cost_scaling_factor': 5.0, 'BaseObstacle.scale': 0.05},
-    '中': {'cost_scaling_factor': 3.0, 'BaseObstacle.scale': 0.10},
-    '高': {'cost_scaling_factor': 2.0, 'BaseObstacle.scale': 0.30},
+    '低': {'cost_scaling_factor': 5.0, 'BaseObstacle.scale': 0.10},
+    '中': {'cost_scaling_factor': 3.0, 'BaseObstacle.scale': 0.30},
+    '高': {'cost_scaling_factor': 2.0, 'BaseObstacle.scale': 0.60},
 }
 
 # ---------------------------------------------------------------------------
@@ -72,8 +73,10 @@ PEDESTRIAN_RADIUS = 0.22
 XY_GOAL_TOLERANCE = 0.25
 
 # ---------------------------------------------------------------------------
-# Nav2 参数在线切换映射（阶段五，需实测验证动态参数是否生效）
+# Nav2 参数在线切换映射（仅 inflation / cost_scaling 支持运行时修改）
 # 键为"逻辑参数名"，值为 (节点名, 参数全名)。参数全名以 `ros2 param list` 为准。
+# 注意：DWB 的 sim_time、BaseObstacle.scale 只在 initialize 读取，
+#       运行时 set 不生效，必须通过每组重启的 params 文件注入（见 nav2_yaml_overrides）。
 # ---------------------------------------------------------------------------
 NAV2_PARAM_NODES = {
     # 膨胀半径 / 障碍代价：局部与全局代价地图各自一份
@@ -106,6 +109,30 @@ def nav2_param_updates(combo):
     node, pname = NAV2_PARAM_NODES['base_obstacle_scale']
     updates.append((node, pname, float(w_obs['BaseObstacle.scale'])))
     return updates
+
+
+def nav2_yaml_overrides(combo):
+    """combo → nav2_params.yaml 的嵌套覆盖，供每组重启时注入。
+
+    DWB 的 sim_time / BaseObstacle.scale 是静态参数，必须重启 controller_server
+    才能生效；因此 L9 每组都用一个临时 params 文件重新 launch。
+    """
+    r_inf = float(combo['r_inf'])
+    w = W_OBS_MAP[combo['w_obs']]
+    infl = {
+        'inflation_radius': r_inf,
+        'cost_scaling_factor': float(w['cost_scaling_factor']),
+    }
+    return {
+        'local_costmap': {'local_costmap': {'ros__parameters': {
+            'inflation_layer': dict(infl)}}},
+        'global_costmap': {'global_costmap': {'ros__parameters': {
+            'inflation_layer': dict(infl)}}},
+        'controller_server': {'ros__parameters': {'FollowPath': {
+            'sim_time': float(combo['t_fwd']),
+            'BaseObstacle': {'scale': float(w['BaseObstacle.scale'])},
+        }}},
+    }
 
 
 def combo_from_row(row):

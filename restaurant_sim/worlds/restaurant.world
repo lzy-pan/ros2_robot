@@ -152,5 +152,14 @@
       </link>
     </model>
 
+    <!-- Gazebo ROS state 插件：提供 /set_entity_state 服务与 /model_states 话题，
+         供实验脚本把底盘复位到任务起点（行人仍由 planar_move 驱动） -->
+    <plugin name="gazebo_ros_state" filename="libgazebo_ros_state.so">
+      <ros>
+        <namespace>/</namespace>
+      </ros>
+      <update_rate>30</update_rate>
+    </plugin>
+
   </world>
 </sdf>

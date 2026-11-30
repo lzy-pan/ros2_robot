@@ -23,13 +23,20 @@ def _deep_merge(base, override):
     return base
 
 
-def _resolve_params_file(planner):
-    """返回 Nav2 参数文件路径；mppi 时把覆盖配置合并后写到临时文件。"""
-    nav_share = get_package_share_directory('diff_chassis_nav')
-    base_file = os.path.join(nav_share, 'config', 'nav2_params.yaml')
+def _resolve_params_file(planner, user_file=''):
+    """返回 Nav2 参数文件路径；mppi 时把覆盖配置合并后写到临时文件。
+
+    user_file 非空时以其为基准（阶段五按组合生成临时 params 文件）。
+    """
+    if user_file:
+        base_file = user_file
+    else:
+        nav_share = get_package_share_directory('diff_chassis_nav')
+        base_file = os.path.join(nav_share, 'config', 'nav2_params.yaml')
     if planner != 'mppi':
         return base_file
 
+    nav_share = get_package_share_directory('diff_chassis_nav')
     overrides = os.path.join(nav_share, 'config', 'mppi_overrides.yaml')
     with open(base_file) as f:
         params = yaml.safe_load(f)
@@ -59,7 +66,8 @@ def _launch_setup(context, *args, **kwargs):
     use_rviz = LaunchConfiguration('use_rviz')
     enable_pedestrians = LaunchConfiguration('enable_pedestrians')
     planner = LaunchConfiguration('local_planner').perform(context)
-    params_file = _resolve_params_file(planner)
+    user_params = LaunchConfiguration('params_file').perform(context)
+    params_file = _resolve_params_file(planner, user_params)
 
     return [
         # 餐厅场景（默认无行人；阶段五动态实验用 enable_pedestrians:=true）+ 底盘 + EKF
@@ -122,5 +130,8 @@ def generate_launch_description():
         DeclareLaunchArgument('local_planner', default_value='dwb',
                               description='Local planner: "dwb" (default) or "mppi" '
                                           '(merges config/mppi_overrides.yaml).'),
+        DeclareLaunchArgument('params_file', default_value='',
+                              description='覆盖 Nav2 参数文件（空 = 包内 nav2_params.yaml）。'
+                                          '阶段五每组实验用临时文件注入因子水平。'),
         OpaqueFunction(function=_launch_setup),
     ])

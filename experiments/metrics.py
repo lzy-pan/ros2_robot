@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """阶段五实验：指标采集与计算。
 
-采集 /amcl_pose、/odom、/cmd_vel、/pedestrian_*/gt_pose、/clock，
+采集 /amcl_pose、/odom、/model_states（真值）、/cmd_vel、/pedestrian_*/gt_pose、/clock，
 离线计算：定位误差（M3）、最小安全距离（M6）、碰撞判定（M5）、振荡、RTF（M8）。
+机器人真值优先取 /model_states（Gazebo 实体位姿），避免里程计在碰撞打滑/复位后漂移。
 """
 
 import math
@@ -10,9 +11,11 @@ import time
 
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 from geometry_msgs.msg import PoseWithCovarianceStamped, PoseStamped, Twist
 from nav_msgs.msg import Odometry
 from rosgraph_msgs.msg import Clock
+from gazebo_msgs.msg import ModelStates
 
 from params import ROBOT_FOOTPRINT, PEDESTRIAN_RADIUS, MAP_TO_WORLD_OFFSET
 
@@ -93,25 +96,34 @@ class MetricsCollector(Node):
         super().__init__('experiment_metrics_collector')
 
         self.amcl = None       # (x, y, yaw) map 系
-        self.odom = None       # (x, y, yaw) world 系
+        self.odom = None       # (x, y, yaw) world 系（轮式里程计，碰撞打滑会漂移）
+        self.gt = None         # (x, y, yaw) Gazebo 真值 world 系（/model_states）
         self.cmd_wz = 0.0
         self.peds = {}         # pid -> (x, y) world 系
         self.sim_time = None   # 最近 /clock（秒）
         self.wall_time = None  # 对应墙钟（秒）
 
         # 采样缓冲：每帧 [t_sim, amcl_x, amcl_y, amcl_yaw,
-        #                    odom_x, odom_y, odom_yaw, wz,
+        #                    robot_x, robot_y, robot_yaw（真值优先）, wz,
         #                    min_ped_dist]  —— min_ped_dist 为"足迹到行人表面"最小距离
         self.samples = []
         self.prev_wz_sign = 0
         self.osc_count = 0
         self._last_amcl = None
+        # 每个行人的历史最小间距（诊断碰撞具体来自哪个行人）
+        self.ped_min = {}
 
         self.create_subscription(PoseWithCovarianceStamped, 'amcl_pose',
                                  self._amcl_cb, 10)
         self.create_subscription(Odometry, 'odom', self._odom_cb, 10)
+        # Gazebo 真值：/model_states 由 world 中 libgazebo_ros_state.so 发布，
+        # 复位（/set_entity_state）后仍反映真实位姿，用于替代里程计做真值
+        self.create_subscription(ModelStates, '/model_states', self._models_cb, 10)
         self.create_subscription(Twist, 'cmd_vel', self._cmd_cb, 10)
-        self.create_subscription(Clock, 'clock', self._clock_cb, 10)
+        # Gazebo 的 /clock 以 best_effort 发布，用默认 reliable 订阅收不到
+        self.create_subscription(
+            Clock, 'clock', self._clock_cb,
+            QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT))
         for pid in pedestrian_ids:
             self.create_subscription(
                 PoseStamped, f'/pedestrian_{pid}/gt_pose',
@@ -126,6 +138,20 @@ class MetricsCollector(Node):
         p = m.pose.pose.position
         q = m.pose.pose.orientation
         self.odom = (p.x, p.y, quat_to_yaw(q.x, q.y, q.z, q.w))
+
+    def _models_cb(self, m):
+        try:
+            i = list(m.name).index('diff_chassis')
+        except ValueError:
+            return
+        p = m.pose[i]
+        self.gt = (p.position.x, p.position.y,
+                   quat_to_yaw(p.orientation.x, p.orientation.y,
+                               p.orientation.z, p.orientation.w))
+
+    def _robot_xyyaw(self):
+        """优先 Gazebo 真值，退化为里程计。"""
+        return self.gt if self.gt is not None else self.odom
 
     def _cmd_cb(self, m):
         self.cmd_wz = m.angular.z
@@ -142,36 +168,44 @@ class MetricsCollector(Node):
         self.sim_time = m.clock.sec + m.clock.nanosec * 1e-9
         self.wall_time = time.time()
 
+    def _ped_clearances(self):
+        """各行人到机器人足印表面的间距（m）；无数据返回空 dict。"""
+        rp = self._robot_xyyaw()
+        if rp is None or not self.peds:
+            return {}
+        poly = transform_footprint_to_world(rp[0], rp[1], rp[2])
+        return {pid: dist_point_to_polygon(px, py, poly) - PEDESTRIAN_RADIUS
+                for pid, (px, py) in self.peds.items()}
+
     def _min_ped_dist(self):
         """机器人在 odom 位姿下，足印到最近行人表面的最小距离；无数据返回 None。"""
-        if self.odom is None or not self.peds:
-            return None
-        poly = transform_footprint_to_world(self.odom[0], self.odom[1], self.odom[2])
-        dmin = float('inf')
-        for (px, py) in self.peds.values():
-            d = dist_point_to_polygon(px, py, poly) - PEDESTRIAN_RADIUS
-            if d < dmin:
-                dmin = d
-        return dmin
+        d = self._ped_clearances()
+        return min(d.values()) if d else None
 
     def reset(self):
         self.samples = []
         self.osc_count = 0
         self.prev_wz_sign = 0
         self._last_amcl = None
+        self.ped_min = {}
 
     def sample(self):
-        # 只记录 amcl_pose 新鲜帧，避免 0.25m/0.2rad 量化更新与 50Hz odom 的时域错位
-        if self.amcl is None or self.odom is None or self.sim_time is None:
+        # 只记录 amcl_pose 新鲜帧，避免 0.25m/0.2rad 量化更新与高频位姿的时域错位
+        rp = self._robot_xyyaw()
+        if self.amcl is None or rp is None or self.sim_time is None:
             return
         key = (self.amcl[0], self.amcl[1], self.amcl[2])
         if self._last_amcl == key:
             return
         self._last_amcl = key
-        d = self._min_ped_dist()
+        clear = self._ped_clearances()
+        for pid, c in clear.items():
+            if c < self.ped_min.get(pid, float('inf')):
+                self.ped_min[pid] = c
+        d = min(clear.values()) if clear else None
         self.samples.append([
             self.sim_time, self.amcl[0], self.amcl[1], self.amcl[2],
-            self.odom[0], self.odom[1], self.odom[2], self.cmd_wz,
+            rp[0], rp[1], rp[2], self.cmd_wz,
             d if d is not None else float('nan'),
         ])
 
@@ -200,6 +234,9 @@ class MetricsCollector(Node):
             'min_ped_dist': min(ped_dists) if ped_dists else float('nan'),
             'collision': (min(ped_dists) < 0.0) if ped_dists else False,
         }
+        # 逐行人的历史最小间距（诊断用）
+        for pid, c in self.ped_min.items():
+            m[f'min_ped_dist_p{pid}'] = c
 
         # RTF（M8）：仿真时间增量 / 墙钟时间增量
         if sim_t0 is not None and sim_t1 is not None and \
