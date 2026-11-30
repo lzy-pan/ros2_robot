@@ -1,0 +1,8 @@
+<library path="ttc_critic">
+  <class type="dwb_critics::TTCCritic" base_class_type="dwb_core::TrajectoryCritic">
+    <description>
+      Time-To-Collision critic：按“最近接近时间”惩罚候选轨迹，
+      用激光最近点的接近速度估计相遇时间，用于迎面/横穿的行人避障。
+    </description>
+  </class>
+</library>

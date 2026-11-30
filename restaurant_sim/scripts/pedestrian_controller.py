@@ -98,6 +98,9 @@ class PedestrianController(Node):
         self.declare_parameter('yield_enable', bool(y.get('enable', True)))
         self.declare_parameter('yield_slow_dist', float(y.get('slow_dist', 1.5)))
         self.declare_parameter('yield_stop_dist', float(y.get('stop_dist', 0.85)))
+        # 侧身让路：停步超过 side_time 秒后横向让开 side_dist 米，避免与机器人互等死锁
+        self.declare_parameter('yield_side_time', float(y.get('side_time', 2.0)))
+        self.declare_parameter('yield_side_dist', float(y.get('side_dist', 0.45)))
 
         self.update_rate = float(scenario.get('update_rate', 20.0))
         self.pedestrians = scenario['pedestrians']
@@ -114,6 +117,9 @@ class PedestrianController(Node):
         self.robot_xy = None
         self.arc = {}
         self._last_step = None
+        # 侧身让路状态：横向偏移（m）与连续停步时长（s）
+        self.offset = {p['id']: 0.0 for p in self.pedestrians}
+        self.stop_time = {p['id']: 0.0 for p in self.pedestrians}
         self.create_subscription(Odometry, '/odom', self._on_odom, 10)
 
         model_dir = os.path.join(
@@ -151,6 +157,8 @@ class PedestrianController(Node):
             self.arc[pid] = self.phase[pid]
             self.t0[pid] = now
             self.eff_speed[pid] = float(override) if override > 0.0 else self.speed[pid]
+            self.offset[pid] = 0.0
+            self.stop_time[pid] = 0.0
             if pid not in self.gt_pubs:
                 self.gt_pubs[pid] = self.create_publisher(
                     PoseStamped, f'/pedestrian_{pid}/gt_pose', 10)
@@ -233,23 +241,60 @@ class PedestrianController(Node):
         dt = min((now - self._last_step).nanoseconds * 1e-9, 0.2)
         self._last_step = now
 
+        slow = float(self.get_parameter('yield_slow_dist').value)
+        side_time = float(self.get_parameter('yield_side_time').value)
+        side_dist = float(self.get_parameter('yield_side_dist').value)
+        yield_on = bool(self.get_parameter('yield_enable').value)
+
         for p in self.pedestrians:
             pid = p['id']
             speed = self.eff_speed[pid]
+            x0, y0, yaw0 = self.paths[pid].at(self.arc[pid])
+            d = self.robot_dist(x0, y0)
+
             # 礼让因子：机器人距离近 → 线性减速 → 停步
             factor = self.yield_factor(pid)
+            # 连续停步计时：机器人不再逼近后清零
+            if factor < 0.05:
+                self.stop_time[pid] += dt
+            else:
+                self.stop_time[pid] = 0.0
+
+            # 侧身让路：停步超过 side_time 且机器人仍在 slow 范围内 →
+            # 沿路径法向朝远离机器人的一侧让开，打破"行人等机器人 / 机器人等行人"的死锁
+            target = 0.0
+            if yield_on and d < slow and self.stop_time[pid] >= side_time:
+                nx0, ny0 = -math.sin(yaw0), math.cos(yaw0)
+                side = 1.0 if ((self.robot_xy[0] - x0) * nx0 +
+                               (self.robot_xy[1] - y0) * ny0) > 0 else -1.0
+                target = -side * side_dist
+                # 让开大半后允许缓慢继续前行，避免一直贴着机器人不动
+                if abs(self.offset[pid]) > 0.7 * side_dist:
+                    factor = max(factor, 0.6)
+
+            old = self.offset[pid]
+            step_limit = 0.25 * dt
+            if target > old:
+                self.offset[pid] = min(target, old + step_limit)
+            else:
+                self.offset[pid] = max(target, old - step_limit)
+            off = self.offset[pid]
+            off_dot = (off - old) / dt if dt > 1e-6 else 0.0
+
             self.arc[pid] = (self.arc[pid] + speed * factor * dt) % self.paths[pid].total
             x, y, yaw = self.paths[pid].at(self.arc[pid])
+            nx, ny = -math.sin(yaw), math.cos(yaw)
+            x, y = x + nx * off, y + ny * off
 
             # cmd_vel：世界系速度（模型朝向固定 yaw=0，故与模型系等价）
             v = speed * factor
             msg = Twist()
-            msg.linear.x = v * math.cos(yaw)
-            msg.linear.y = v * math.sin(yaw)
+            msg.linear.x = v * math.cos(yaw) + nx * off_dot
+            msg.linear.y = v * math.sin(yaw) + ny * off_dot
             msg.angular.z = 0.0
             self.pubs[pid].publish(msg)
 
-            # 真值位姿
+            # 真值位姿（含侧让偏移）
             g = PoseStamped()
             g.header = Header(frame_id='world', stamp=now.to_msg())
             g.pose.position = Point(x=x, y=y, z=0.0)
@@ -260,6 +305,12 @@ class PedestrianController(Node):
         p = msg.pose.pose.position
         self.robot_xy = (p.x, p.y)
 
+    def robot_dist(self, x, y):
+        """行人（路径点）到机器人中心的水平距离；未收到 /odom 时视为无穷远。"""
+        if self.robot_xy is None:
+            return float('inf')
+        return math.hypot(x - self.robot_xy[0], y - self.robot_xy[1])
+
     def yield_factor(self, pid):
         """行人到机器人的距离 → 速度倍率（1.0 全速，0.0 停步）。"""
         if not self.get_parameter('yield_enable').value or self.robot_xy is None:
@@ -267,7 +318,7 @@ class PedestrianController(Node):
         slow = float(self.get_parameter('yield_slow_dist').value)
         stop = float(self.get_parameter('yield_stop_dist').value)
         x, y, _ = self.paths[pid].at(self.arc[pid])
-        d = math.hypot(x - self.robot_xy[0], y - self.robot_xy[1])
+        d = self.robot_dist(x, y)
         if d >= slow:
             return 1.0
         if d <= stop:

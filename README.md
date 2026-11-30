@@ -5,8 +5,8 @@
 ## 功能特性
 
 - **差速底盘**：SolidWorks 模型转 URDF，完成 ROS 1 → ROS 2 迁移；2D 激光（360 线 / 10 m）与 IMU
-- **餐厅场景**：约 8 m × 10 m，含桌椅、吧台与 1.0–1.5 m 通道
-- **动态行人**：3 名行人按固定路线往返；遇机器人时 1.5 m 内减速、0.85 m 停步（可配置）
+- **餐厅场景**：约 9.4 m × 10 m，含桌椅、吧台与 1.65–2.5 m 通道
+- **动态行人**：3 名行人按固定路线往返，速度 0.25 m/s（低于机器人 0.3 m/s），路线与机器人车道横向错开 0.5–0.7 m；礼让默认关闭（可配置）
 - **建图**：`slam_toolbox` online_async，静态清场建图并保存
 - **导航**：Nav2 全栈，局部避障为 6 × 6 m 滚动窗口 + DWB（DWA 类）规划器
 - **实验**：Taguchi L9(3⁴) 正交表，9 组 × 5 次 × 3 类任务，自动采集成功率 / 最小安全距离 / 耗时 / 定位误差 / RTF
@@ -92,6 +92,30 @@ ros2 launch diff_chassis_nav nav.launch.py enable_pedestrians:=true
 - 行人礼让阈值在 `restaurant_sim/config/scenarios.yaml` 的 `pedestrian_yield` 下调整；
 - 运行时也可 `ros2 param set /pedestrian_controller yield_stop_dist 0.9`。
 
+### 4.1 切换局部规划器（DWB / MPPI）
+
+```bash
+ros2 launch diff_chassis_nav nav.launch.py local_planner:=mppi   # MPPI（默认 dwb）
+```
+
+MPPI 配置在 `config/mppi_overrides.yaml`，启动时会深度合并进 `nav2_params.yaml`
+（`FollowPath` 整体替换，其他节点不变），合并结果写到 `/tmp/nav2_params_mppi_merged.yaml` 便于核对。
+注意 MPPI 没有 `sim_time` / `BaseObstacle.scale` 参数，阶段五的 `t_fwd`、`w_obs` 因子需按
+`time_steps × model_dt`、`CostCritic.cost_weight` 重新映射后再用于实验。
+
+### 4.2 自定义 TTC critic（迎面行人提前让行）
+
+`diff_chassis_nav/src/ttc_critic.cpp` 是一个 DWB 评分插件，已默认加入 DWB 的 critics 列表：
+
+- 订阅 `/scan`，取前向 ±75°、3.5 m 内、且横向偏移 ≤ 0.70 m（前向走廊）的最近点，用 `dr/dt` 估计其接近速度；
+- 对每条候选轨迹计算“最近接近时间” `TTC = 间隙 / (机器人速度 + 接近速度)`；
+- `TTC < 3.0 s` 时按 `(1 - TTC/3.0)²` 惩罚，轨迹穿过障碍直接判为无效。
+
+与放大 `inflation_radius` 的区别：它只改变**评分**，不改变代价地图的膨胀圈，因此不会收窄通道。
+参数在 `nav2_params.yaml` 的 `FollowPath.TTC.*` 下，`TTC.scale` 控制惩罚强度（默认 80）。
+前向走廊过滤（`TTC.path_half_width`）用于排除通道两侧桌沿/墙，避免正前方空旷时被误压速。
+局限：只跟踪单个最近障碍点，没有多目标关联与卡尔曼预测；`local_planner:=mppi` 时不生效。
+
 ### 5. 实验复现
 
 需先启动第 4 步的仿真与 Nav2（不要关闭），再另开终端：
@@ -116,15 +140,17 @@ python3 experiments/run_experiment.py --all --repeats 5 --task straight_channel 
 |---|---|---|
 | 机器人足印 | 0.44 × 0.4678 m | `nav2_params.yaml` |
 | 最大线速度 | 0.3 m/s | `nav2_params.yaml`（DWB + velocity_smoother） |
-| 膨胀半径 / 代价缩放 | 0.35 m / 3.0 | `nav2_params.yaml` |
+| 膨胀半径 / 代价缩放 | 0.25 m / 3.0 | `nav2_params.yaml` |
 | 局部代价地图 | 6 × 6 m | `nav2_params.yaml` |
-| DWB `sim_time` / `BaseObstacle.scale` | 2.5 s / 0.10 | `nav2_params.yaml` |
-| 行人礼让 | 1.5 m 减速 / 0.85 m 停步 | `scenarios.yaml` |
+| DWB `sim_time` / `BaseObstacle.scale` | 2.5 s / 0.30 | `nav2_params.yaml` |
+| 行人速度 / 礼让 | 0.25 m/s / 默认关闭 | `scenarios.yaml` |
+| 地图 | 184 × 196 px @ 0.05 m，9.20 × 9.80 m | `maps/restaurant.yaml` |
 | map ↔ world 偏移 | world = map + (0, −3.0) | `experiments/params.py` |
 
 ## 已知局限
 
-- 行人为圆柱 + 运动学刚体，无步态与真实接触动力学，礼让行为是脚本化规则；
+- 行人为圆柱 + 运动学刚体，无步态与真实接触动力学，礼让默认关闭；
+- 2D 激光只覆盖前方，正后方行人不可观测，依赖行人路线与车道错开规避追尾；
 - 仅一套餐厅布局，长直对称走廊下 AMCL 沿走廊有约 1.2 m 纵向漂移；
 - L9 正交表只能估计主效应，每组 5 次不做显著性检验，结论为工程趋势；
 - 碰撞用距离阈值判定（足迹与行人中心 < 0.44 m），未做物理接触仿真；

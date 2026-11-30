@@ -46,9 +46,9 @@
       <static>true</static>
       <pose>0 4.925 1.25 0 0 0</pose>
       <link name="north_wall_link">
-        <collision name="c"><geometry><box><size>8 0.15 2.5</size></box></geometry></collision>
+        <collision name="c"><geometry><box><size>9.4 0.15 2.5</size></box></geometry></collision>
         <visual name="v">
-          <geometry><box><size>8 0.15 2.5</size></box></geometry>
+          <geometry><box><size>9.4 0.15 2.5</size></box></geometry>
           <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
         </visual>
       </link>
@@ -58,9 +58,9 @@
       <static>true</static>
       <pose>0 -4.925 1.25 0 0 0</pose>
       <link name="south_wall_link">
-        <collision name="c"><geometry><box><size>8 0.15 2.5</size></box></geometry></collision>
+        <collision name="c"><geometry><box><size>9.4 0.15 2.5</size></box></geometry></collision>
         <visual name="v">
-          <geometry><box><size>8 0.15 2.5</size></box></geometry>
+          <geometry><box><size>9.4 0.15 2.5</size></box></geometry>
           <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
         </visual>
       </link>
@@ -68,7 +68,7 @@
 
     <model name="east_wall">
       <static>true</static>
-      <pose>3.925 0 1.25 0 0 0</pose>
+      <pose>4.625 0 1.25 0 0 0</pose>
       <link name="east_wall_link">
         <collision name="c"><geometry><box><size>0.15 10 2.5</size></box></geometry></collision>
         <visual name="v">
@@ -80,7 +80,7 @@
 
     <model name="west_wall">
       <static>true</static>
-      <pose>-3.925 0 1.25 0 0 0</pose>
+      <pose>-4.625 0 1.25 0 0 0</pose>
       <link name="west_wall_link">
         <collision name="c"><geometry><box><size>0.15 10 2.5</size></box></geometry></collision>
         <visual name="v">
@@ -104,7 +104,7 @@
     </model>
 
     <!-- ===================== 餐桌（6 张，0.7×0.7×0.75） ===================== -->
-    <model name="table_1"><static>true</static><pose>-2.2 1.6 0.375 0 0 0</pose>
+    <model name="table_1"><static>true</static><pose>-2.35 1.6 0.375 0 0 0</pose>
       <link name="table_1_link">
         <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>
@@ -120,7 +120,7 @@
       </link>
     </model>
 
-    <model name="table_3"><static>true</static><pose>2.2 1.6 0.375 0 0 0</pose>
+    <model name="table_3"><static>true</static><pose>2.35 1.6 0.375 0 0 0</pose>
       <link name="table_3_link">
         <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>
@@ -128,7 +128,7 @@
       </link>
     </model>
 
-    <model name="table_4"><static>true</static><pose>-2.2 -1.6 0.375 0 0 0</pose>
+    <model name="table_4"><static>true</static><pose>-2.35 -1.6 0.375 0 0 0</pose>
       <link name="table_4_link">
         <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>
@@ -144,7 +144,7 @@
       </link>
     </model>
 
-    <model name="table_6"><static>true</static><pose>2.2 -1.6 0.375 0 0 0</pose>
+    <model name="table_6"><static>true</static><pose>2.35 -1.6 0.375 0 0 0</pose>
       <link name="table_6_link">
         <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>

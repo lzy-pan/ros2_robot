@@ -28,9 +28,16 @@ def read_pgm(path):
 
 
 def main(pgm_path, yaml_path):
-    # ---- 地图元数据（与 restaurant.yaml 一致） ----
-    res = 0.05
-    ox, oy = -3.9, -1.9  # map 系左下角
+    # ---- 地图元数据（从 yaml 读取，地图重新生成后原点会变） ----
+    with open(yaml_path) as f:
+        meta = {}
+        for line in f:
+            if ':' in line:
+                k, v = line.split(':', 1)
+                meta[k.strip()] = v.strip()
+    res = float(meta['resolution'])
+    ox, oy = [float(x) for x in
+              meta['origin'].strip('[]').split(',')[:2]]  # map 系左下角
 
     img, maxval = read_pgm(pgm_path)
     h, w = img.shape
@@ -55,7 +62,7 @@ def main(pgm_path, yaml_path):
 
     # ---- 真值几何（Gazebo 世界坐标） ----
     # 房间内墙矩形
-    room = [-3.85, 3.85, -4.85, 4.85]  # xmin, xmax, ymin, ymax
+    room = [-4.55, 4.55, -4.85, 4.85]  # xmin, xmax, ymin, ymax
 
     # 静态障碍矩形 [xmin, xmax, ymin, ymax]
     # 吧台 y 延伸到北墙(4.85)：吧台背面与墙之间 0.55m 缝隙，机器人不可达且
@@ -63,7 +70,7 @@ def main(pgm_path, yaml_path):
     obstacles = [
         [-2.0, 2.0, 3.4, 4.85],  # 吧台（含背面靠墙缝隙）
     ]
-    for cx in (-2.2, 0.0, 2.2):
+    for cx in (-2.35, 0.0, 2.35):
         for cy in (-1.6, 1.6):
             obstacles.append([cx - 0.35, cx + 0.35, cy - 0.35, cy + 0.35])
 

@@ -51,9 +51,9 @@ TASKS = [
     {'id': 'straight_channel', 'type': '直通道',
      'start': (-3.3, 3.0, 0.0), 'goal': (2.2, 3.0, 0.0)},
     {'id': 'corner', 'type': '拐角',
-     'start': (-1.1, -0.5, 0.0), 'goal': (3.3, 6.5, 0.0)},
+     'start': (-1.175, -0.5, 0.0), 'goal': (3.6, 6.5, 0.0)},
     {'id': 'narrow_passage', 'type': '窄通道',
-     'start': (-3.3, 6.5, 0.0), 'goal': (-3.3, -0.5, 0.0)},
+     'start': (-3.6, 6.5, 0.0), 'goal': (-3.6, -0.5, 0.0)},
 ]
 
 # map → Gazebo world 偏移（/odom 为 world 系；teleport 用 world 坐标）
