@@ -1,0 +1,4 @@
+task,type,status,duration_s,pos_err_mean_m,pos_err_max_m,yaw_err_mean_deg,yaw_err_max_deg,osc_count
+straight_channel,直通道,SUCCEEDED,17.36,0.0572,0.121,1.325,11.917,7
+corner,拐角,SUCCEEDED,26.61,0.1175,0.2033,1.052,10.637,7
+narrow_passage,窄通道,SUCCEEDED,23.86,0.0982,0.1824,1.225,4.785,15

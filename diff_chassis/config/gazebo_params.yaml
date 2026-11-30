@@ -1,0 +1,9 @@
+# Gazebo 服务端参数
+#
+# publish_rate: /clock 发布频率（默认 10 Hz）
+#   ROS 2 的仿真时间定时器只能在 /clock 跳变时被触发，
+#   10 Hz 的时钟会把 EKF（30 Hz）、Nav2 控制器（20 Hz）等全部压到 10 Hz。
+#   提到 100 Hz 后，所有基于仿真时间的定时器才能达到各自设定频率。
+gazebo:
+  ros__parameters:
+    publish_rate: 100.0

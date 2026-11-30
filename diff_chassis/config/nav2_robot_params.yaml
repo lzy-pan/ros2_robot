@@ -1,0 +1,78 @@
+# =============================================================================
+# Nav2 机器人相关参数（由 diff_chassis.urdf 实际几何与驱动限幅推导）
+#
+# 数据来源：
+#   base_link 碰撞盒       : 0.440 (x) × 0.440 (y) m
+#   轮子最外侧 y            : ±0.2339 m（比底盘宽 3.9 cm，是真正的外包络）
+#   wheel_separation        : 0.42164 m
+#   wheel_diameter          : 0.126 m（r = 0.063 m）
+#   整车质量                : ≈ 3.58 kg
+#
+# 说明：
+#   - 本文件只包含"机器人本体"相关的键，不包含规划器/行为树等整套配置，
+#     阶段四生成 nav2_params.yaml 时把这些键合并进去即可。
+#   - footprint 使用 base_footprint 坐标系（与 base_link 仅 z 不同，xy 一致）。
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 足印：0.440 × 0.4678 m 的矩形
+#   y 向取 ±0.2339 是因为轮子外缘超出底盘 1.39 cm，用 0.22 会低估宽度，
+#   在窄通道/贴墙通过时会蹭到障碍。
+#   不使用 robot_radius：外接圆半径 ≈ 0.321 m 会把通道可通行宽度放宽 0.14 m，
+#   对 1.0~1.5 m 的餐厅通道影响很大，因此用多边形足印。
+# -----------------------------------------------------------------------------
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      footprint: "[[-0.22, -0.2339], [-0.22, 0.2339], [0.22, 0.2339], [0.22, -0.2339]]"
+      # 基线值，阶段五作为实验因子调整
+      inflation_radius: 0.35
+      cost_scaling_factor: 3.0
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      footprint: "[[-0.22, -0.2339], [-0.22, 0.2339], [0.22, 0.2339], [0.22, -0.2339]]"
+      inflation_radius: 0.35
+      cost_scaling_factor: 3.0
+
+# -----------------------------------------------------------------------------
+# 速度与加速度限幅（DWB / controller_server）
+#
+# 速度上限：
+#   max_vel_x = 0.4 m/s     —— 低速送餐工况（0.3~0.5 m/s），轮速 6.35 rad/s
+#   max_vel_theta = 1.0 rad/s —— 轮速差对应 ±4.2 rad/s，留有余量
+#
+# 加速度上限的可行性校核（wheel r = 0.063 m，separation = 0.42164 m）：
+#   差速插件 max_wheel_acceleration = 15 rad/s²
+#   仿真实测（/odom 阶跃响应）：
+#     直线 0 -> 0.4 m/s 用时 0.16 s，等效加速度 ≈ 2.3 m/s²
+#     转向 0 -> 1.0 rad/s 用时 0.08 s，等效角加速度 ≈ 11.8 rad/s²
+#   取 acc_lim_x = 0.5、acc_lim_theta = 1.0，相对实机能力留 4~10 倍余量，
+#   避免 DWB 跟踪时因执行器跟不上产生振荡。
+# -----------------------------------------------------------------------------
+
+controller_server:
+  ros__parameters:
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.5
+    min_theta_velocity_threshold: 0.001
+
+    FollowPath:
+      min_vel_x: 0.0
+      min_vel_y: 0.0
+      max_vel_x: 0.4
+      max_vel_y: 0.0            # 差速底盘，无横移
+      max_vel_theta: 1.0
+
+      min_speed_xy: 0.0
+      max_speed_xy: 0.4
+      min_speed_theta: 0.0
+
+      acc_lim_x: 0.5
+      acc_lim_y: 0.0
+      acc_lim_theta: 1.0
+      decel_lim_x: -0.5
+      decel_lim_y: 0.0
+      decel_lim_theta: -1.0

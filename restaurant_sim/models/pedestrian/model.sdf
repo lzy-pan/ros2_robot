@@ -1,0 +1,60 @@
+<?xml version="1.0" ?>
+<!--
+  动态行人模型（阶段二/五，方案 B）
+  ==============================
+  圆柱体近似人体：半径 0.22 m，高 1.7 m，质量 70 kg。
+  kinematic 模型：由 planar_move 插件按 cmd_vel 平移，不受碰撞力影响，
+  因此不会被机器人撞倒、也不会自行倾倒，位置即解析轨迹真值；
+  同时保留碰撞体，激光雷达可探测到行人（机器人据此避障），机器人也无法穿过行人。
+  注：曾用 dynamic 模型，细高圆柱（r=0.22，质心 0.85 m）在地面摩擦下会倾倒并
+  沿地面滑行、脱离规划路径，进而把底盘撞翻，故改为 kinematic。
+-->
+<sdf version="1.7">
+  <model name="pedestrian">
+    <link name="base_link">
+      <pose>0 0 0.85 0 0 0</pose>
+      <kinematic>true</kinematic>
+      <inertial>
+        <mass>70.0</mass>
+        <inertia>
+          <ixx>0.8</ixx>
+          <iyy>0.8</iyy>
+          <izz>0.8</izz>
+        </inertia>
+      </inertial>
+      <collision name="collision">
+        <geometry>
+          <cylinder>
+            <radius>0.22</radius>
+            <length>1.7</length>
+          </cylinder>
+        </geometry>
+      </collision>
+      <visual name="visual">
+        <geometry>
+          <cylinder>
+            <radius>0.22</radius>
+            <length>1.7</length>
+          </cylinder>
+        </geometry>
+        <material>
+          <ambient>0.2 0.45 0.85 1</ambient>
+          <diffuse>0.2 0.45 0.85 1</diffuse>
+        </material>
+      </visual>
+    </link>
+
+    <!-- 平面移动插件：订阅 cmd_vel，按消息直接设置模型速度。
+         libgazebo_ros_planar_move.so 只认默认话题 cmd_vel，需通过 <ros><remapping>
+         改为每个行人独立话题（占位符 __CMD_TOPIC__ 在 spawn 时替换）。 -->
+    <plugin name="__PLUGIN_NAME__" filename="libgazebo_ros_planar_move.so">
+      <ros>
+        <remapping>cmd_vel:=__CMD_TOPIC__</remapping>
+      </ros>
+      <update_rate>30</update_rate>
+      <publish_odom_tf>false</publish_odom_tf>
+      <publish_odom>false</publish_odom>
+      <robot_base_frame>base_link</robot_base_frame>
+    </plugin>
+  </model>
+</sdf>

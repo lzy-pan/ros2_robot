@@ -1,0 +1,436 @@
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
+<robot
+  name="diff_chassis">
+  <link
+    name="base_link">
+    <inertial>
+      <origin
+        xyz="-1.1656354110573E-05 0.000183990852965802 0.22278915796944"
+        rpy="0 0 0" />
+      <mass
+        value="2.61254195972319" />
+      <inertia
+        ixx="0.0266884341057972"
+        ixy="6.01825576408622E-09"
+        ixz="-1.66641952831673E-16"
+        iyy="0.0278126339472011"
+        iyz="2.5998506171548E-16"
+        izz="0.05262665037024" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://diff_chassis/meshes/base_link.STL" />
+      </geometry>
+      <material
+        name="white">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0.213"
+        rpy="0 0 0" />
+      <geometry>
+        <box
+          size="0.44 0.44 0.4659" />
+      </geometry>
+    </collision>
+  </link>
+  <link
+    name="left_wheel_link">
+    <inertial>
+      <origin
+        xyz="-1.3935E-05 0.21082 -9.993E-06"
+        rpy="0 0 0" />
+      <mass
+        value="0.26255" />
+      <inertia
+        ixx="0.00037352"
+        ixy="-1.0133E-08"
+        ixz="2.0078E-08"
+        iyy="0.00067104"
+        iyz="-6.2659E-09"
+        izz="0.0003735" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://diff_chassis/meshes/left_wheel_link.STL" />
+      </geometry>
+      <material
+        name="white">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0.2111 0"
+        rpy="1.5708 0 0" />
+      <geometry>
+        <cylinder
+          radius="0.063"
+          length="0.0455" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="left_wheel_joint"
+    type="continuous">
+    <origin
+      xyz="0 0 0"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="left_wheel_link" />
+    <axis
+      xyz="0 1 0" />
+  </joint>
+  <link
+    name="right_wheel_link">
+    <inertial>
+      <origin
+        xyz="1.3935E-05 -0.21082 -9.993E-06"
+        rpy="0 0 0" />
+      <mass
+        value="0.26255" />
+      <inertia
+        ixx="0.00037352"
+        ixy="-1.0133E-08"
+        ixz="-2.0078E-08"
+        iyy="0.00067104"
+        iyz="6.2658E-09"
+        izz="0.0003735" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://diff_chassis/meshes/right_wheel_link.STL" />
+      </geometry>
+      <material
+        name="white">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 -0.2111 0"
+        rpy="1.5708 0 0" />
+      <geometry>
+        <cylinder
+          radius="0.063"
+          length="0.0455" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="right_wheel_joint"
+    type="continuous">
+    <origin
+      xyz="0 0 0"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="right_wheel_link" />
+    <axis
+      xyz="0 1 0" />
+  </joint>
+  <link
+    name="imu_link">
+    <inertial>
+      <origin
+        xyz="-4.3059E-05 -3.8457E-05 6.5969E-05"
+        rpy="0 0 0" />
+      <mass
+        value="0.0084514" />
+      <inertia
+        ixx="5.5797E-07"
+        ixy="-4.5178E-09"
+        ixz="-1.0965E-09"
+        iyy="5.5744E-07"
+        iyz="-9.5552E-10"
+        izz="8.203E-07" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://diff_chassis/meshes/imu_link.STL" />
+      </geometry>
+      <material
+        name="white">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <box
+          size="0.0245 0.0245 0.0145" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="imu_link_fixed"
+    type="fixed">
+    <origin
+      xyz="0 0 0.06025"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="imu_link" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+  <link
+    name="lidar_link">
+    <inertial>
+      <origin
+        xyz="-0.027502 -0.0095289 -0.01058"
+        rpy="0 0 0" />
+      <mass
+        value="0.043546" />
+      <inertia
+        ixx="1.644E-05"
+        ixy="7.0416E-07"
+        ixz="-1.0864E-07"
+        iyy="1.4426E-05"
+        iyz="-5.4088E-08"
+        izz="2.939E-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://diff_chassis/meshes/lidar_link.STL" />
+      </geometry>
+      <material
+        name="white">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+  </link>
+  <!-- 雷达抬高到 z=0.55（底盘碰撞盒顶 0.446 之上），
+       避免 360° 扫描被底盘本体自遮挡（原 0.272 落在碰撞盒内部） -->
+  <joint
+    name="lidar_link_fixed"
+    type="fixed">
+    <origin
+      xyz="0.18861 0.010699 0.55"
+      rpy="0 0 -0.00015987" />
+    <parent
+      link="base_link" />
+    <child
+      link="lidar_link" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+  <link
+    name="footprint_link">
+    <inertial>
+      <origin
+        xyz="-1.9429E-16 -2.7686E-15 0.047559"
+        rpy="0 0 0" />
+      <mass
+        value="0.33768" />
+      <inertia
+        ixx="0.0001239"
+        ixy="-2.414E-11"
+        ixz="-1.2722E-19"
+        iyy="0.00016335"
+        iyz="4.7264E-19"
+        izz="0.00016066" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://diff_chassis/meshes/footprint_link.STL" />
+      </geometry>
+      <material
+        name="white">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0.0458"
+        rpy="0 0 0" />
+      <geometry>
+        <box
+          size="0.393 0.066 0.094" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="footprint_link_fixed"
+    type="fixed">
+    <origin
+      xyz="0 0 -0.0618"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="footprint_link" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+  <!-- ==================== ROS 2 / Gazebo additions ==================== -->
+  <!-- Ground projection frame: wheel radius 0.063 m below base_link -->
+  <link
+    name="base_footprint" />
+  <joint
+    name="base_footprint_joint"
+    type="fixed">
+    <origin
+      xyz="0 0 0.063"
+      rpy="0 0 0" />
+    <parent
+      link="base_footprint" />
+    <child
+      link="base_link" />
+  </joint>
+
+  <!-- Gazebo material / friction tuning -->
+  <gazebo reference="base_link">
+    <material>Gazebo/White</material>
+  </gazebo>
+  <gazebo reference="left_wheel_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+    <kp>1000000.0</kp>
+    <kd>1.0</kd>
+    <material>Gazebo/Black</material>
+  </gazebo>
+  <gazebo reference="right_wheel_link">
+    <mu1>1.0</mu1>
+    <mu2>1.0</mu2>
+    <kp>1000000.0</kp>
+    <kd>1.0</kd>
+    <material>Gazebo/Black</material>
+  </gazebo>
+  <!-- Bottom plate nearly touches the ground: keep it frictionless -->
+  <gazebo reference="footprint_link">
+    <mu1>0.0</mu1>
+    <mu2>0.0</mu2>
+    <kp>1000000.0</kp>
+    <kd>1.0</kd>
+  </gazebo>
+
+  <!-- IMU: publish /imu for optional EKF fusion -->
+  <gazebo reference="imu_link">
+    <sensor
+      name="imu_sensor"
+      type="imu">
+      <always_on>true</always_on>
+      <update_rate>100</update_rate>
+      <visualize>false</visualize>
+      <plugin
+        name="imu_plugin"
+        filename="libgazebo_ros_imu_sensor.so">
+        <ros>
+          <remapping>~/out:=imu</remapping>
+        </ros>
+        <initial_orientation_as_reference>false</initial_orientation_as_reference>
+        <frame_name>imu_link</frame_name>
+      </plugin>
+    </sensor>
+  </gazebo>
+
+  <!-- Differential drive controller -->
+  <gazebo>
+    <plugin
+      name="diff_drive"
+      filename="libgazebo_ros_diff_drive.so">
+      <ros>
+        <namespace>/</namespace>
+      </ros>
+      <update_rate>50</update_rate>
+      <!-- wheels -->
+      <left_joint>left_wheel_joint</left_joint>
+      <right_joint>right_wheel_joint</right_joint>
+      <!-- kinematics -->
+      <wheel_separation>0.42164</wheel_separation>
+      <wheel_diameter>0.126</wheel_diameter>
+      <!-- limits -->
+      <max_wheel_torque>3</max_wheel_torque>
+      <max_wheel_acceleration>15.0</max_wheel_acceleration>
+      <!-- output -->
+      <command_topic>cmd_vel</command_topic>
+      <odometry_topic>odom</odometry_topic>
+      <odometry_frame>odom</odometry_frame>
+      <robot_base_frame>base_footprint</robot_base_frame>
+      <publish_odom>true</publish_odom>
+      <publish_odom_tf>false</publish_odom_tf>
+      <publish_wheel_tf>true</publish_wheel_tf>
+    </plugin>
+  </gazebo>
+
+  <!-- 2D lidar -->
+  <gazebo reference="lidar_link">
+    <sensor
+      name="lidar"
+      type="ray">
+      <pose>0 0 0 0 0 0</pose>
+      <visualize>false</visualize>
+      <update_rate>10</update_rate>
+      <ray>
+        <scan>
+          <horizontal>
+            <samples>360</samples>
+            <resolution>1</resolution>
+            <min_angle>-3.14159265</min_angle>
+            <max_angle>3.14159265</max_angle>
+          </horizontal>
+        </scan>
+        <range>
+          <min>0.10</min>
+          <max>10.0</max>
+          <resolution>0.01</resolution>
+        </range>
+        <noise>
+          <type>gaussian</type>
+          <mean>0.0</mean>
+          <stddev>0.01</stddev>
+        </noise>
+      </ray>
+      <plugin
+        name="lidar_controller"
+        filename="libgazebo_ros_ray_sensor.so">
+        <ros>
+          <remapping>~/out:=scan</remapping>
+        </ros>
+        <output_type>sensor_msgs/LaserScan</output_type>
+        <frame_name>lidar_link</frame_name>
+      </plugin>
+    </sensor>
+  </gazebo>
+</robot>

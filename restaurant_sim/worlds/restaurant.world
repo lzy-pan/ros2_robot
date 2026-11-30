@@ -1,0 +1,156 @@
+<?xml version="1.0" ?>
+<!--
+  餐厅仿真场景（阶段二）
+  ======================
+  房间内可用区域（墙体真值，用于 M1 建图精度评估）：
+    x ∈ [-3.85, 3.85]  (7.7 m，东西向)
+    y ∈ [-4.85, 4.85]  (9.7 m，南北向)
+  墙体厚度 0.15 m，高 2.5 m。
+
+  障碍布局与通道真值：
+    - 吧台：靠北墙，x ∈ [-2.0, 2.0]，y ∈ [3.4, 4.3]
+    - 餐桌：6 张方桌 (0.7 × 0.7 m)，北行 y=1.6、南行 y=-1.6，x ∈ {-2.2, 0, 2.2}
+    - 纵向通道（列间）：1.5 m   ← 窄通道
+    - 桌与吧台通道：1.45 m       ← 窄通道
+    - 桌与东西墙通道：1.3 m      ← 窄通道
+    - 主通道（南北行之间）：2.5 m ← 直通道
+  所有尺寸单位：米，坐标原点为房间中心。
+-->
+<sdf version="1.7">
+  <world name="restaurant">
+
+    <include>
+      <uri>model://sun</uri>
+    </include>
+
+    <!-- 地面：20 × 20 × 0.02 m，深灰 -->
+    <model name="floor">
+      <static>true</static>
+      <pose>0 0 -0.01 0 0 0</pose>
+      <link name="floor_link">
+        <collision name="floor_collision">
+          <geometry><box><size>20 20 0.02</size></box></geometry>
+        </collision>
+        <visual name="floor_visual">
+          <geometry><box><size>20 20 0.02</size></box></geometry>
+          <material>
+            <ambient>0.4 0.4 0.4 1</ambient>
+            <diffuse>0.4 0.4 0.4 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ===================== 墙体（真值） ===================== -->
+    <model name="north_wall">
+      <static>true</static>
+      <pose>0 4.925 1.25 0 0 0</pose>
+      <link name="north_wall_link">
+        <collision name="c"><geometry><box><size>8 0.15 2.5</size></box></geometry></collision>
+        <visual name="v">
+          <geometry><box><size>8 0.15 2.5</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="south_wall">
+      <static>true</static>
+      <pose>0 -4.925 1.25 0 0 0</pose>
+      <link name="south_wall_link">
+        <collision name="c"><geometry><box><size>8 0.15 2.5</size></box></geometry></collision>
+        <visual name="v">
+          <geometry><box><size>8 0.15 2.5</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="east_wall">
+      <static>true</static>
+      <pose>3.925 0 1.25 0 0 0</pose>
+      <link name="east_wall_link">
+        <collision name="c"><geometry><box><size>0.15 10 2.5</size></box></geometry></collision>
+        <visual name="v">
+          <geometry><box><size>0.15 10 2.5</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="west_wall">
+      <static>true</static>
+      <pose>-3.925 0 1.25 0 0 0</pose>
+      <link name="west_wall_link">
+        <collision name="c"><geometry><box><size>0.15 10 2.5</size></box></geometry></collision>
+        <visual name="v">
+          <geometry><box><size>0.15 10 2.5</size></box></geometry>
+          <material><ambient>0.85 0.85 0.85 1</ambient><diffuse>0.85 0.85 0.85 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ===================== 吧台 ===================== -->
+    <model name="bar_counter">
+      <static>true</static>
+      <pose>0 3.85 0.55 0 0 0</pose>
+      <link name="bar_counter_link">
+        <collision name="c"><geometry><box><size>4.0 0.9 1.1</size></box></geometry></collision>
+        <visual name="v">
+          <geometry><box><size>4.0 0.9 1.1</size></box></geometry>
+          <material><ambient>0.55 0.32 0.18 1</ambient><diffuse>0.55 0.32 0.18 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- ===================== 餐桌（6 张，0.7×0.7×0.75） ===================== -->
+    <model name="table_1"><static>true</static><pose>-2.2 1.6 0.375 0 0 0</pose>
+      <link name="table_1_link">
+        <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>
+          <material><ambient>0.5 0.35 0.2 1</ambient><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="table_2"><static>true</static><pose>0 1.6 0.375 0 0 0</pose>
+      <link name="table_2_link">
+        <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>
+          <material><ambient>0.5 0.35 0.2 1</ambient><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="table_3"><static>true</static><pose>2.2 1.6 0.375 0 0 0</pose>
+      <link name="table_3_link">
+        <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>
+          <material><ambient>0.5 0.35 0.2 1</ambient><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="table_4"><static>true</static><pose>-2.2 -1.6 0.375 0 0 0</pose>
+      <link name="table_4_link">
+        <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>
+          <material><ambient>0.5 0.35 0.2 1</ambient><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="table_5"><static>true</static><pose>0 -1.6 0.375 0 0 0</pose>
+      <link name="table_5_link">
+        <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>
+          <material><ambient>0.5 0.35 0.2 1</ambient><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="table_6"><static>true</static><pose>2.2 -1.6 0.375 0 0 0</pose>
+      <link name="table_6_link">
+        <collision name="c"><geometry><box><size>0.7 0.7 0.75</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.7 0.7 0.75</size></box></geometry>
+          <material><ambient>0.5 0.35 0.2 1</ambient><diffuse>0.5 0.35 0.2 1</diffuse></material></visual>
+      </link>
+    </model>
+
+  </world>
+</sdf>

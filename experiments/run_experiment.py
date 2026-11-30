@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""阶段五实验主脚本：遍历参数组合 × 重复，采集 M5/M6/M7 + 定位误差 + RTF。
+
+运行前置：用户已在普通终端启动仿真（餐厅场景 + 行人 + Nav2 栈），本脚本
+通过 DDS 连接到现有 ROS 图，完成"改参数 → 重随机化行人 → 复位机器人 →
+发导航目标 → 采集指标"的循环。
+
+用法（需 source ROS + 工作空间）：
+    python3 experiments/run_experiment.py --discover                 # 打印参数名（调试用）
+    python3 experiments/run_experiment.py --combo 0 --repeats 5      # 跑 L9 第 0 组
+    python3 experiments/run_experiment.py --all --repeats 5          # 跑全部 L9
+"""
+
+import argparse
+import csv
+import math
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import rclpy
+from rclpy.node import Node
+from rclpy.action import ActionClient
+from nav2_msgs.action import NavigateToPose
+from gazebo_msgs.srv import SetModelState
+from gazebo_msgs.msg import ModelState
+from geometry_msgs.msg import Pose, Point, Quaternion, PoseStamped, PoseWithCovarianceStamped
+from std_srvs.srv import Empty
+
+from params import (
+    L9, TASKS, MAP_TO_WORLD_OFFSET, XY_GOAL_TOLERANCE,
+    FACTORS, W_OBS_MAP, NAV2_PARAM_NODES, combo_from_row, nav2_param_updates,
+)
+from metrics import MetricsCollector
+
+
+def ros2_cli(*args):
+    """调用 ros2 命令行，返回 stdout 文本。"""
+    try:
+        r = subprocess.run(['ros2'] + list(args), capture_output=True, text=True, timeout=30)
+        return r.stdout + r.stderr
+    except Exception as e:
+        return f'<error: {e}>'
+
+
+class ParamManager:
+    """通过 ros2 param CLI 设置/校验 Nav2 参数。"""
+
+    def set_param(self, node, pname, value):
+        out = ros2_cli('param', 'set', node, pname, str(value))
+        # 校验
+        got = ros2_cli('param', 'get', node, pname)
+        ok = ('not set' not in got and str(value) in got)
+        return ok, out.strip(), got.strip()
+
+    def apply_combo(self, combo):
+        """应用一组因子水平到 Nav2。返回 [(node, pname, value, ok)]。"""
+        results = []
+        for node, pname, value in nav2_param_updates(combo):
+            ok, out, got = self.set_param(node, pname, value)
+            results.append((node, pname, value, ok))
+            if not ok:
+                print(f'  [WARN] 参数未生效 {node}/{pname}={value}: set={out!r} get={got!r}')
+        return results
+
+    def reseed_pedestrians(self, seed):
+        """修改行人 seed → 触发控制器重新随机化相位 + 传送。"""
+        return ros2_cli('param', 'set', '/pedestrian_controller', 'seed', str(seed))
+
+    def set_pedestrian_speed(self, v_p):
+        """统一行人速度（v_p 因子）。"""
+        return ros2_cli('param', 'set', '/pedestrian_controller', 'speed_override', str(v_p))
+
+    def discover(self):
+        """打印与实验相关的所有节点参数名，用于核对 NAV2_PARAM_NODES 映射。"""
+        nodes = ros2_cli('node', 'list').split()
+        print('== 相关节点参数列表 ==')
+        for n in nodes:
+            if any(k in n for k in ('costmap', 'controller', 'smoother')):
+                print(f'\n### {n}')
+                plist = ros2_cli('param', 'list', n)
+                for line in plist.splitlines():
+                    line = line.strip()
+                    if line and any(k in line for k in (
+                            'inflation_radius', 'cost_scaling_factor',
+                            'sim_time', 'BaseObstacle')):
+                        print('  ' + line)
+
+
+class ExperimentRunner(MetricsCollector):
+    """导航 + 复位 + 指标采集（继承 MetricsCollector 的订阅与指标计算）。"""
+
+    def __init__(self, pedestrian_ids):
+        super().__init__(pedestrian_ids)
+
+        self._client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+        self._set_state = self.create_client(SetModelState, '/gazebo/set_model_state')
+        self._clear_local = self.create_client(Empty, '/local_costmap/clear_entirely_local_costmap')
+        self._clear_global = self.create_client(Empty, '/global_costmap/clear_entirely_global_costmap')
+        self._initpose_pub = self.create_publisher(PoseWithCovarianceStamped, 'initialpose', 10)
+
+        self._action_wait = 5.0
+
+    # ------------------------------------------------------------------
+    # 复位机器人到任务起点
+    # ------------------------------------------------------------------
+    def teleport_robot(self, map_x, map_y, yaw=0.0):
+        if not self._set_state.service_is_ready():
+            self.get_logger().error('set_model_state 服务不可用')
+            return False
+        req = SetModelState.Request()
+        req.model_state = ModelState()
+        req.model_state.model_name = 'diff_chassis'
+        req.model_state.pose = Pose(
+            position=Point(x=map_x + MAP_TO_WORLD_OFFSET[0],
+                           y=map_y + MAP_TO_WORLD_OFFSET[1],
+                           z=0.05),
+            orientation=Quaternion(x=0.0, y=0.0, z=math.sin(yaw / 2.0), w=math.cos(yaw / 2.0)))
+        req.model_state.reference_frame = 'world'
+        fut = self._set_state.call_async(req)
+        rclpy.spin_until_future_complete(self, fut, timeout_sec=3.0)
+        return fut.done() and fut.result() is not None and fut.result().success
+
+    def send_initial_pose(self, map_x, map_y, yaw=0.0):
+        msg = PoseWithCovarianceStamped()
+        msg.header.frame_id = 'map'
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.pose.pose.position = Point(x=map_x, y=map_y, z=0.0)
+        msg.pose.pose.orientation = Quaternion(
+            x=0.0, y=0.0, z=math.sin(yaw / 2.0), w=math.cos(yaw / 2.0))
+        # 小协方差：起始位姿已知
+        c = 0.05 * 0.05
+        msg.pose.covariance = [c, 0, 0, 0, 0, 0,
+                               0, c, 0, 0, 0, 0,
+                               0, 0, 0, 0, 0, 0,
+                               0, 0, 0, 0.05 * 0.05, 0, 0,
+                               0, 0, 0, 0, 0.05 * 0.05, 0,
+                               0, 0, 0, 0, 0, 0.05 * 0.05]
+        self._initpose_pub.publish(msg)
+
+    def clear_costmaps(self):
+        for cli, name in ((self._clear_local, 'local'), (self._clear_global, 'global')):
+            if cli.service_is_ready():
+                cli.call_async(Empty.Request())
+            else:
+                self.get_logger().warn(f'{name} costmap clear 服务不可用')
+
+    def reset_robot(self, map_x, map_y, yaw=0.0, settle=2.0):
+        self.teleport_robot(map_x, map_y, yaw)
+        self.send_initial_pose(map_x, map_y, yaw)
+        self.clear_costmaps()
+        # 等待 AMCL 收敛 + TF 稳定
+        t0 = time.time()
+        while time.time() - t0 < settle:
+            rclpy.spin_once(self, timeout_sec=0.05)
+
+    # ------------------------------------------------------------------
+    # 导航 + 采集
+    # ------------------------------------------------------------------
+    def go_to(self, x, y, yaw=0.0, timeout=120.0):
+        """发送 NavigateToPose，采集期间记录数据；返回 (status, sim_dur, metrics)。"""
+        if not self._client.wait_for_server(timeout_sec=self._action_wait):
+            self.get_logger().error('navigate_to_pose action server 不可用')
+            return 'SERVER_UNAVAILABLE', 0.0, None
+
+        goal = NavigateToPose.Goal()
+        goal.pose.header.frame_id = 'map'
+        goal.pose.pose.position.x = x
+        goal.pose.pose.position.y = y
+        goal.pose.pose.orientation.z = math.sin(yaw / 2.0)
+        goal.pose.pose.orientation.w = math.cos(yaw / 2.0)
+
+        self.reset()
+        sim_t0 = self.sim_time
+        wall_t0 = self.wall_time
+
+        future = self._client.send_goal_async(goal)
+        rclpy.spin_until_future_complete(self, future)
+        gh = future.result()
+        if gh is None or not gh.accepted:
+            return 'REJECTED', 0.0, None
+
+        t0 = time.time()
+        result_future = gh.get_result_async()
+        while not result_future.done():
+            self.sample()
+            rclpy.spin_once(self, timeout_sec=0.05)
+            if time.time() - t0 > timeout:
+                gh.cancel_goal_async()
+                return 'TIMEOUT', time.time() - t0, None
+
+        self.sample()
+        sim_t1 = self.sim_time
+        wall_t1 = self.wall_time
+        sim_dur = (sim_t1 - sim_t0) if (sim_t0 is not None and sim_t1 is not None) else float('nan')
+        status = 'SUCCEEDED' if gh.status == 4 else f'STATUS_{gh.status}'
+        m = self.metrics(sim_t0, sim_t1, wall_t0, wall_t1)
+        return status, sim_dur, m
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--discover', action='store_true', help='仅打印参数名')
+    parser.add_argument('--all', action='store_true', help='跑全部 L9 组合')
+    parser.add_argument('--combo', type=int, default=None, help='跑指定 L9 组合下标（0-8）')
+    parser.add_argument('--repeats', type=int, default=5)
+    parser.add_argument('--task', default='straight_channel')
+    parser.add_argument('--seed-base', type=int, default=1000)
+    parser.add_argument('--pedestrians', default='1,2,3')
+    parser.add_argument('--output', default='results/pilot.csv')
+    parser.add_argument('--settle', type=float, default=2.0)
+    args = parser.parse_args()
+
+    if args.discover:
+        rclpy.init()
+        ParamManager().discover()
+        return
+
+    task = next((t for t in TASKS if t['id'] == args.task), TASKS[0])
+    pids = [int(x) for x in args.pedestrians.split(',') if x.strip()]
+
+    combos = list(range(len(L9))) if args.all else ([args.combo] if args.combo is not None else [0])
+
+    rclpy.init()
+    runner = ExperimentRunner(pids)
+    pm = ParamManager()
+
+    # 等待首帧数据
+    for _ in range(50):
+        rclpy.spin_once(runner, timeout_sec=0.1)
+        if runner.amcl is not None and runner.odom is not None and runner.sim_time is not None:
+            break
+
+    os.makedirs(os.path.dirname(args.output) or '.', exist_ok=True)
+    fieldnames = [
+        'combo_id', 'v_p', 'r_inf', 'w_obs', 't_fwd',
+        'task', 'repeat', 'seed',
+        'status', 'success', 'duration_sim_s',
+        'min_ped_dist_m', 'collision',
+        'pos_err_mean_m', 'pos_err_max_m',
+        'yaw_err_mean_deg', 'yaw_err_max_deg',
+        'osc_count', 'rtf',
+    ]
+    out = open(args.output, 'w', newline='')
+    writer = csv.DictWriter(out, fieldnames=fieldnames)
+    writer.writeheader()
+
+    for cidx in combos:
+        row = L9[cidx]
+        combo = combo_from_row(row)
+        print(f'\n===== 组合 {cidx}：v_p={combo["v_p"]} r_inf={combo["r_inf"]} '
+              f'w_obs={combo["w_obs"]} t_fwd={combo["t_fwd"]} =====')
+
+        # 应用 Nav2 参数
+        pm.apply_combo(combo)
+        # 统一行人速度（v_p 因子）
+        pm.set_pedestrian_speed(combo['v_p'])
+
+        for r in range(args.repeats):
+            seed = args.seed_base + cidx * args.repeats + r
+            pm.reseed_pedestrians(seed)
+            runner.reset_robot(*task['start'][:2], yaw=task['start'][2], settle=args.settle)
+
+            status, sim_dur, m = runner.go_to(*task['goal'])
+            m = m or {}
+            success = (status == 'SUCCEEDED') and not m.get('collision', False)
+
+            rec = {
+                'combo_id': cidx,
+                'v_p': combo['v_p'], 'r_inf': combo['r_inf'],
+                'w_obs': combo['w_obs'], 't_fwd': combo['t_fwd'],
+                'task': task['id'], 'repeat': r, 'seed': seed,
+                'status': status, 'success': int(success),
+                'duration_sim_s': round(sim_dur, 2) if not math.isnan(sim_dur) else '',
+                'min_ped_dist_m': round(m.get('min_ped_dist', float('nan')), 4),
+                'collision': int(m.get('collision', False)),
+                'pos_err_mean_m': round(m.get('pos_err_mean', 0), 4),
+                'pos_err_max_m': round(m.get('pos_err_max', 0), 4),
+                'yaw_err_mean_deg': round(m.get('yaw_err_mean_deg', 0), 3),
+                'yaw_err_max_deg': round(m.get('yaw_err_max_deg', 0), 3),
+                'osc_count': m.get('osc_count', 0),
+                'rtf': round(m.get('rtf', float('nan')), 3),
+            }
+            writer.writerow(rec)
+            out.flush()
+            print(f'  repeat {r} seed={seed} -> {status} '
+                  f'dur={rec["duration_sim_s"]}s min_dist={rec["min_ped_dist_m"]}m '
+                  f'coll={rec["collision"]} succ={success}')
+
+    out.close()
+    print(f'\n已写入 {args.output}')
+    runner.destroy_node()
+    rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
