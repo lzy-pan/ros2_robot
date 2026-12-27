@@ -147,8 +147,8 @@ python3 experiments/run_experiment.py --all --repeats 5 --task straight_channel 
 
 - 总成功率 **88.1%**（119/135），碰撞 15 次；直通道 100% / 拐角 73.3% / 窄通道 91.1%
 - 主效应排序：行人速度 `v_p`（R=0.222）> 前向仿真时长 `t_fwd`（0.156）> 障碍权重 `w_obs`（0.089）> 膨胀半径 `r_inf`（0.067）
-- 推荐组合（低速送餐折中）：`v_p` 0.25 m/s、`r_inf` 0.40 m、`w_obs` 中、`t_fwd` 2.0 s
-- 明细见 [docs/任务规划书.md](docs/任务规划书.md) 阶段五、`results/l9.csv`、`results/l9_heatmap.png`
+- 推荐组合（实测最优 #4，100% 成功 / 平均最小间距 0.876 m / 平均 27.9 s）：`v_p` 0.25 m/s、`r_inf` 0.40 m、`w_obs` 高、`t_fwd` 2.0 s，对应 `diff_chassis_nav/config/nav2_params_recommended.yaml`
+- 明细见 [docs/任务规划书.md](docs/任务规划书.md) 阶段五、`results/l9.csv`；图表 `results/l9_heatmap.png`、`results/l9_tradeoff.png`
 
 ## 关键参数
 
