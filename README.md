@@ -187,6 +187,34 @@ python3 experiments/run_decision.py --scenario headon --tasks conflict_headon \
 绕行造成的卡死。工程默认配置取 D2（减速 + 停等），D3/D4 保留为消融臂。详见
 [docs/任务规划书.md](docs/任务规划书.md) 6.5 节。
 
+## 算法臂消融（E1 / E1′ / E4）
+
+在 D2 之上只替换**判据的算法结构**（参数不变），用于回答"提高判据的算法水平是否有用"：
+
+| 臂 | 判据改造 |
+|---|---|
+| E1 | 停等解除改用外推窗口内最小净距（1.2 s + 接近速度） |
+| E1′ | E1 + 限幅 0.25 m + 每冲突片段只否决一次 + 放行后锁定 1.5 s |
+| E4 | 预测触发式侧向让行（TTC < 4 s 靠边，侧移量按安全间距解析求解，到位驻留到行人走过） |
+
+```bash
+python3 experiments/run_decision.py --scenario cross  --tasks conflict_cross  \
+        --configs E1,E1B,E4 --output results/decision_e.csv
+python3 experiments/run_decision.py --scenario headon --tasks conflict_headon \
+        --configs E1,E1B,E4 --output results/decision_e.csv
+```
+
+| 臂 | 横穿 成功率 / 间距 / 耗时 | 对向 成功率 / 间距 / 耗时 |
+|---|---|---|
+| D2 | 3/5, 0.334 m, 49.5 s | 5/5, 0.095 m, 30.5 s |
+| E1 | 2/5, 0.227 m, 50.3 s | 3/5, 0.065 m, 31.1 s |
+| E1′ | 3/5, 0.301 m, **30.5 s** | 3/5, 0.098 m, 41.3 s |
+| E4 | 1/5, 0.116 m, 63.7 s | 4/5, 0.103 m, 35.1 s |
+
+结论：E1 负（只"否决不动作"会造成停—走—停抖动）；E1′ 在横穿场景以同等安全水平把耗时降 38%、
+停等降 59%，是唯一正增益的算法改造；E4 仍不如 D2（行人会回到同一走廊，横向让行无法稳定占优）。
+详见 [docs/任务规划书.md](docs/任务规划书.md) 6.6 节。
+
 ## 关键参数
 
 | 项 | 取值 | 位置 |

@@ -144,6 +144,17 @@ class DecisionSupervisor(Node):
         p('enable_predict', False)
         p('resume_horizon', 1.2)  # s，恢复前向外推的预测窗口
         p('resume_clear', 0.60)   # m，预测窗口内要求的最小净距
+        p('predict_cap', 5.00)    # m，外推可加的门限上限（E1′ 设为 0.25 以限幅）
+        p('predict_once', False)  # 每个冲突片段只允许预测否决一次（E1′ 打开）
+        p('t_resume_lock', 0.0)   # s，放行后禁止再次停等的锁定时长（E1′ 设为 1.5）
+        # E4：预测触发式侧向让行（先靠边、待行人通过后恢复原目标）
+        p('enable_yield', False)
+        p('yield_ttc', 4.0)       # s，预测冲突时间小于此值即触发靠边让行
+        p('yield_lane', 0.30)     # m，仅"正对车道"的行人触发让行（横穿者不绕不急停）
+        p('d_yield_clear', 0.30)  # m，让行后要求与行人间距（M6 指标），由此解析出侧移量
+        p('d_yield_fwd', 0.30)    # m，让行目标纵向前推（小：只靠边、不超车）
+        p('yield_clear', 1.00)    # m，行人间距回升到该值才结束让行（备用判据）
+        p('t_yield_hold', 10.0)   # s，单次让行驻留上限
         # 风险阈值
         p('d_slow', 1.00)        # m，clearance 小于此值 → 减速
         p('d_wait', 0.55)        # m，clearance 小于此值 → 停等
@@ -186,6 +197,7 @@ class DecisionSupervisor(Node):
         self.enable_bypass = bool(self.get_parameter('enable_bypass').value)
         self.enable_escape = bool(self.get_parameter('enable_escape').value)
         self.enable_predict = bool(self.get_parameter('enable_predict').value)
+        self.enable_yield = bool(self.get_parameter('enable_yield').value)
 
         # ---------------- 状态 ----------------
         self.mode = 'CRUISE'
@@ -226,6 +238,11 @@ class DecisionSupervisor(Node):
         self._prev_ped_absy = 0.0
         self.lat_rate = 0.0          # 横向接近速率（>0 表示行人正在切入本车路径）
         self.crossing = False
+        self._pred_used = False      # 本冲突片段内预测是否已行使过一次否决权
+        self._resume_lock_t = None   # 上一次停等放行的时刻（用于放行后锁定）
+        self._side_yield = False     # 当前侧向目标是"让行靠边"而非"绕行通过"
+        self._yield_hold = False     # 让行到位后的驻留状态
+        self._yield_hold_t0 = None
 
         # 卡住检测
         self._anchor = None
@@ -285,6 +302,8 @@ class DecisionSupervisor(Node):
                 self.enable_escape = bool(prm.value)
             elif prm.name == 'enable_predict':
                 self.enable_predict = bool(prm.value)
+            elif prm.name == 'enable_yield':
+                self.enable_yield = bool(prm.value)
         self.get_logger().info(
             '决策配置更新：slow=%s wait=%s bypass=%s escape=%s predict=%s'
             % (self.enable_slow, self.enable_wait, self.enable_bypass,
@@ -323,6 +342,10 @@ class DecisionSupervisor(Node):
         self.switches = 0
         self.bypass_used = 0
         self.last_bypass_t = None
+        self._side_yield = False
+        self._yield_hold = False
+        self._yield_hold_t0 = None
+        self._pred_used = False
         self._anchor = None
         self._anchor_t = None
         self._conflict_t0 = None
@@ -533,7 +556,19 @@ class DecisionSupervisor(Node):
         ttc_wait = float(p('ttc_wait').value)
 
         if self.nav_kind == 'SIDE' and self.nav_state == 'RUNNING':
-            return 'SIDESTEP'
+            return 'YIELD' if self._side_yield else 'SIDESTEP'
+
+        # E4 驻留：让行到位后原地等行人"走过去"，而不是等间距回升——
+        # 对向行人是匀速直行，靠边后间距只会在 0.5–0.7 m 徘徊，若按间距回升
+        # 放行会立刻再次触发让行（实测单次任务让行 5 次、任务超时）。
+        if self._yield_hold:
+            held = (now - self._yield_hold_t0).nanoseconds * 1e-9
+            ahead = self.ped is not None and self.ped['x'] > 0.25
+            if ahead and held < float(p('t_yield_hold').value):
+                return 'WAIT'
+            self._yield_hold = False
+            if self.nav_state == 'IDLE' and self.pending == '' and self.final is not None:
+                self.pending = 'RESUME'
 
         conflict = self.ped is not None
         if conflict:
@@ -541,6 +576,7 @@ class DecisionSupervisor(Node):
                 self._conflict_t0 = now
         else:
             self._conflict_t0 = None
+            self._pred_used = False
 
         # 停等只对"横穿"安全：对向行人不会避让，停在原地等于等它撞上来，
         # 因此对向冲突只降速 + 绕行，不做长时间停等。
@@ -550,17 +586,23 @@ class DecisionSupervisor(Node):
 
         # 迟滞：退出阈值放宽 30%
         if self.mode == 'WAIT':
-            if self.enable_predict and conflict:
+            if self.enable_predict and conflict and not (
+                    bool(p('predict_once').value) and self._pred_used):
                 # E1 预测式恢复：停等解除不能只看"当前"净距。行人正在接近
                 # （closing > 0）时，当前 0.6 m 可能 1 s 后只剩 0.3 m；因此用
                 # 外推窗口内的最小净距作判据，只有未来 resume_horizon 内都
                 # 不会跌破 resume_clear 才放行（D2 只看瞬时值，会提前起步）。
+                # E1′ 增加限幅/一次性/放行锁定：E1 原版门限无上限且一直生效，
+                # 会与 t_wait_max 强制放行相撞，产生停等—减速抖动（切换 26 次）。
                 horizon = float(p('resume_horizon').value)
-                gate = min(self.clear_min,
-                           self.clear_min + max(0.0, self.closing) * horizon)
+                ext = min(max(0.0, self.closing) * horizon,
+                          float(p('predict_cap').value))
+                gate = min(self.clear_min, self.clear_min + ext)
                 need = max(d_wait * 1.3, float(p('resume_clear').value))
                 hard = gate < need or (self.ttc < ttc_wait * 1.3 and self.crossing)
                 soft = gate < max(d_slow * 1.3, need)
+                if gate < need and self.clear_min >= d_wait:
+                    self._pred_used = True   # 预测否决了一个本可放行的时刻
             else:
                 hard = conflict and (self.clear_min < d_wait * 1.3
                                      or (self.ttc < ttc_wait * 1.3 and self.crossing))
@@ -568,7 +610,7 @@ class DecisionSupervisor(Node):
         elif self.mode == 'SLOW':
             soft = conflict and self.clear_min < d_slow * 1.3
 
-        if hard and self.enable_wait:
+        if hard and self.enable_wait and not self._lock_active(now):
             desired = 'WAIT'
         elif hard and self.enable_slow:
             desired = 'SLOW'
@@ -604,6 +646,25 @@ class DecisionSupervisor(Node):
                     and far):
                 desired = 'SIDESTEP'
 
+        # E4：预测触发式侧向让行。与 D3 绕行的区别有两点：
+        #   ① 触发用预测冲突时间 TTC（提前介入），而不是"已经贴脸"的距离阈值；
+        #   ② 侧向目标只前推 0.30 m（靠边而不是超车），到位后驻留等行人通过。
+        # 这解决了"停等在原地等于等对方撞上来、绕行通过又会贴身"的对向冲突。
+        if (self.enable_yield and self.nav_kind == 'FINAL'
+                and desired in ('WAIT', 'SLOW')
+                and not self.crossing and self.n_peds <= 1
+                and self.ped is not None
+                and self.ped['x'] > 0.7
+                and self.ttc < float(p('yield_ttc').value)
+                and self.bypass_used < int(p('bypass_max').value)
+                and self._dist_to_final() > 1.0):
+            side, side_free = self._side_choice()
+            now_s = now.nanoseconds * 1e-9
+            cooldown = 1e9 if self.last_bypass_t is None else now_s - self.last_bypass_t
+            if (side_free >= float(p('w_free_min').value)
+                    and cooldown >= float(p('bypass_cooldown').value)):
+                desired = 'YIELD'
+
         # 脱困：有指令但不前进。仅在"无近距离行人"时倒退：
         # 行人正横穿时倒退既帮不上忙，又可能撞上后方来人，应优先停等。
         if self.enable_escape and self.nav_kind == 'FINAL' \
@@ -612,6 +673,13 @@ class DecisionSupervisor(Node):
             desired = 'ESCAPE'
 
         return desired
+
+    def _lock_active(self, now):
+        """E1′：停等放行后的一小段锁定期内不允许再次停等，避免"停—走—停"。"""
+        if self._resume_lock_t is None:
+            return False
+        lim = float(self.get_parameter('t_resume_lock').value)
+        return (now.nanoseconds * 1e-9 - self._resume_lock_t) < lim
 
     def _set_mode(self, new, now, force=False):
         if new == self.mode:
@@ -631,11 +699,14 @@ class DecisionSupervisor(Node):
                 return
         old = self.mode
         self.mode = new
+        if old == 'WAIT' and new != 'WAIT' and self.enable_predict:
+            self._resume_lock_t = now.nanoseconds * 1e-9
         self._cand = ''
         self._cand_n = 0
         self._mode_t0 = now
         self.switches += 1
-        key = {'SLOW': 'slow', 'WAIT': 'wait', 'SIDESTEP': 'bypass', 'ESCAPE': 'escape'}.get(new)
+        key = {'SLOW': 'slow', 'WAIT': 'wait', 'SIDESTEP': 'bypass',
+               'YIELD': 'bypass', 'ESCAPE': 'escape'}.get(new)
         if key:
             self.trig[key] += 1
         if new == 'SIDESTEP':
@@ -646,7 +717,7 @@ class DecisionSupervisor(Node):
             self._set_cap(float(p('v_cruise').value))
         elif new == 'SLOW':
             self._set_cap(float(p('v_slow').value))
-        elif new in ('SIDESTEP', 'ESCAPE'):
+        elif new in ('SIDESTEP', 'ESCAPE', 'YIELD'):
             self._set_cap(float(p('v_slow').value))
         elif new == 'WAIT':
             self._set_cap(0.0)
@@ -747,9 +818,19 @@ class DecisionSupervisor(Node):
         ux, uy = dx / n, dy / n
         nx, ny = -uy, ux
         side, side_free = self._side_choice()
-        off = min(float(self.get_parameter('d_side').value), max(0.15, side_free - 0.10))
-        tx = ax + ux * 1.20 + side * nx * off
-        ty = ay + uy * 1.20 + side * ny * off
+        if self.mode == 'YIELD' or self._side_yield:
+            # 侧移量按"目标间距"解析求解：让行后要求足印—行人间距 ≥ d_yield_clear，
+            # 故侧移 = 目标间距 + 行人半径 + 车体半宽；再受该侧可用余量约束。
+            need = (float(self.get_parameter('d_yield_clear').value)
+                    + float(self.get_parameter('ped_radius').value)
+                    + float(self.get_parameter('robot_half_width').value))
+            off = min(need, max(0.15, side_free - 0.10))
+            fwd = float(self.get_parameter('d_yield_fwd').value)
+        else:
+            off = min(float(self.get_parameter('d_side').value), max(0.15, side_free - 0.10))
+            fwd = 1.20
+        tx = ax + ux * fwd + side * nx * off
+        ty = ay + uy * fwd + side * ny * off
         return tx, ty, math.atan2(uy, ux)
 
     def _start_backup(self):
@@ -828,13 +909,24 @@ class DecisionSupervisor(Node):
                 self.nav_state = 'IDLE'
         elif self.nav_state == 'DONE':
             if self.nav_kind == 'SIDE':
-                self.get_logger().info('绕行完成，恢复原目标')
-                # 先强制回到 CRUISE 并记下绕行时刻：否则本帧 mode 仍为 SIDESTEP，
-                # 恢复 FINAL 后立刻被再次取消（实测 trig_bypass 连涨、任务超时）。
-                self._set_mode('CRUISE', now, force=True)
-                self.last_bypass_t = now.nanoseconds * 1e-9
-                self.nav_state = 'IDLE'
-                self.pending = 'RESUME'
+                if self._side_yield:
+                    # 让行到位：不立刻恢复原目标，先驻留等行人通过（速度置零）
+                    self.get_logger().info('让行到位，驻留等待行人通过')
+                    self._side_yield = False
+                    self._yield_hold = True
+                    self._yield_hold_t0 = now
+                    self._set_mode('WAIT', now, force=True)
+                    self.last_bypass_t = now.nanoseconds * 1e-9
+                    self.nav_state = 'IDLE'
+                    self.pending = ''
+                else:
+                    self.get_logger().info('绕行完成，恢复原目标')
+                    # 先强制回到 CRUISE 并记下绕行时刻：否则本帧 mode 仍为 SIDESTEP，
+                    # 恢复 FINAL 后立刻被再次取消（实测 trig_bypass 连涨、任务超时）。
+                    self._set_mode('CRUISE', now, force=True)
+                    self.last_bypass_t = now.nanoseconds * 1e-9
+                    self.nav_state = 'IDLE'
+                    self.pending = 'RESUME'
             elif self.nav_kind == 'BACKUP':
                 self.nav_state = 'IDLE'
                 self.pending = 'RESUME'
@@ -857,9 +949,10 @@ class DecisionSupervisor(Node):
             self._anchor_t = None
             self._nav_start(self.final[0], self.final[1], self.final[2], 'FINAL')
 
-        # 触发绕行
-        if (self.mode == 'SIDESTEP' and self.nav_state == 'RUNNING'
+        # 触发绕行 / 让行
+        if (self.mode in ('SIDESTEP', 'YIELD') and self.nav_state == 'RUNNING'
                 and self.nav_kind == 'FINAL' and self.pending == ''):
+            self._side_yield = (self.mode == 'YIELD')
             self.pending = 'SIDE'
             self._nav_cancel()
         # 触发脱困
@@ -906,6 +999,8 @@ class DecisionSupervisor(Node):
         """停等/减速累计太久会导致 Nav2 进度检查器判失败，这里提前放开。"""
         if self.odom is None or self.mode not in ('WAIT', 'SLOW'):
             return
+        if self._yield_hold:
+            return   # 让行驻留是有意停留，不能当成"卡住"强行恢复巡航
         if self._anchor is None:
             self._anchor = self.odom
             self._anchor_t = now

@@ -1,0 +1,6 @@
+combo_id,v_p,r_inf,w_obs,t_fwd,task,repeat,seed,status,success,duration_sim_s,min_ped_dist_m,collision,min_ped_dist_p1,min_ped_dist_p2,min_ped_dist_p3,pos_err_mean_m,pos_err_max_m,yaw_err_mean_deg,yaw_err_max_deg,osc_count,rtf,dec_config,trig_slow,trig_wait,trig_bypass,trig_escape,wait_time_s,mode_switches
+4,0.25,0.4,高,2.0,conflict_headon,0,5020,SUCCEEDED,1,33.64,0.0657,0,0.0657,nan,nan,0.0266,0.0584,0.47,1.131,9,0.985,E4,1,1,2,0,0.4,5
+4,0.25,0.4,高,2.0,conflict_headon,1,5021,SUCCEEDED,1,20.1,0.0384,0,0.0384,nan,nan,0.0563,0.1013,1.544,3.148,4,0.985,E4,0,0,0,0,0.0,0
+4,0.25,0.4,高,2.0,conflict_headon,2,5022,SUCCEEDED,1,22.7,0.1602,0,0.1602,nan,nan,0.0425,0.0867,1.016,3.278,8,0.983,E4,0,0,0,0,0.0,0
+4,0.25,0.4,高,2.0,conflict_headon,3,5023,SUCCEEDED,0,79.8,-0.0369,1,-0.0369,nan,nan,0.3063,1.36,4.441,53.499,28,0.985,E4,2,4,5,0,5.9,19
+4,0.25,0.4,高,2.0,conflict_headon,4,5024,SUCCEEDED,1,19.5,0.288,0,0.288,nan,nan,0.0349,0.0491,0.667,1.799,7,0.987,E4,1,0,0,0,0.0,2
