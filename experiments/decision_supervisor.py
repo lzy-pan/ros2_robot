@@ -140,6 +140,10 @@ class DecisionSupervisor(Node):
         p('enable_wait', True)
         p('enable_bypass', True)
         p('enable_escape', True)
+        # E1：预测式停等恢复（关闭时退化为瞬时净距 + 30% 迟滞，即 D2 行为）
+        p('enable_predict', False)
+        p('resume_horizon', 1.2)  # s，恢复前向外推的预测窗口
+        p('resume_clear', 0.60)   # m，预测窗口内要求的最小净距
         # 风险阈值
         p('d_slow', 1.00)        # m，clearance 小于此值 → 减速
         p('d_wait', 0.55)        # m，clearance 小于此值 → 停等
@@ -181,6 +185,7 @@ class DecisionSupervisor(Node):
         self.enable_wait = bool(self.get_parameter('enable_wait').value)
         self.enable_bypass = bool(self.get_parameter('enable_bypass').value)
         self.enable_escape = bool(self.get_parameter('enable_escape').value)
+        self.enable_predict = bool(self.get_parameter('enable_predict').value)
 
         # ---------------- 状态 ----------------
         self.mode = 'CRUISE'
@@ -260,8 +265,9 @@ class DecisionSupervisor(Node):
         self.create_timer(1.0 / rate, self._tick)
 
         self.get_logger().info(
-            '决策层已启动：slow=%s wait=%s bypass=%s escape=%s'
-            % (self.enable_slow, self.enable_wait, self.enable_bypass, self.enable_escape))
+            '决策层已启动：slow=%s wait=%s bypass=%s escape=%s predict=%s'
+            % (self.enable_slow, self.enable_wait, self.enable_bypass,
+               self.enable_escape, self.enable_predict))
 
     # ==================================================================
     # 参数回调
@@ -277,9 +283,12 @@ class DecisionSupervisor(Node):
                 self.enable_bypass = bool(prm.value)
             elif prm.name == 'enable_escape':
                 self.enable_escape = bool(prm.value)
+            elif prm.name == 'enable_predict':
+                self.enable_predict = bool(prm.value)
         self.get_logger().info(
-            '决策配置更新：slow=%s wait=%s bypass=%s escape=%s'
-            % (self.enable_slow, self.enable_wait, self.enable_bypass, self.enable_escape))
+            '决策配置更新：slow=%s wait=%s bypass=%s escape=%s predict=%s'
+            % (self.enable_slow, self.enable_wait, self.enable_bypass,
+               self.enable_escape, self.enable_predict))
         return SetParametersResult(successful=True)
 
     # ==================================================================
@@ -541,9 +550,21 @@ class DecisionSupervisor(Node):
 
         # 迟滞：退出阈值放宽 30%
         if self.mode == 'WAIT':
-            hard = conflict and (self.clear_min < d_wait * 1.3
-                                 or (self.ttc < ttc_wait * 1.3 and self.crossing))
-            soft = conflict and self.clear_min < d_slow * 1.3
+            if self.enable_predict and conflict:
+                # E1 预测式恢复：停等解除不能只看"当前"净距。行人正在接近
+                # （closing > 0）时，当前 0.6 m 可能 1 s 后只剩 0.3 m；因此用
+                # 外推窗口内的最小净距作判据，只有未来 resume_horizon 内都
+                # 不会跌破 resume_clear 才放行（D2 只看瞬时值，会提前起步）。
+                horizon = float(p('resume_horizon').value)
+                gate = min(self.clear_min,
+                           self.clear_min + max(0.0, self.closing) * horizon)
+                need = max(d_wait * 1.3, float(p('resume_clear').value))
+                hard = gate < need or (self.ttc < ttc_wait * 1.3 and self.crossing)
+                soft = gate < max(d_slow * 1.3, need)
+            else:
+                hard = conflict and (self.clear_min < d_wait * 1.3
+                                     or (self.ttc < ttc_wait * 1.3 and self.crossing))
+                soft = conflict and self.clear_min < d_slow * 1.3
         elif self.mode == 'SLOW':
             soft = conflict and self.clear_min < d_slow * 1.3
 

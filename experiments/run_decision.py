@@ -30,13 +30,14 @@ TASKS = ['straight_channel', 'corner', 'narrow_passage']
 COMBO = 4            # 阶段五推荐组合
 SEED_BASE = 5000     # 与 run_l9 中组合 #4 的种子（5020-5024）一致
 
-# 阶梯配置：逐档打开一类决策
+# 阶梯配置：逐档打开一类决策；最后一列 = E1 预测式停等恢复
 CONFIGS = [
-    ('D0', False, False, False, False),   # 仅代理链路，四类决策全关（对照）
-    ('D1', True,  False, False, False),   # +减速
-    ('D2', True,  True,  False, False),   # +停等
-    ('D3', True,  True,  True,  False),   # +绕行
-    ('D4', True,  True,  True,  True ),   # +脱困
+    ('D0', False, False, False, False, False),   # 仅代理链路，四类决策全关（对照）
+    ('D1', True,  False, False, False, False),   # +减速
+    ('D2', True,  True,  False, False, False),   # +停等（阈值版恢复）
+    ('D3', True,  True,  True,  False, False),   # +绕行
+    ('D4', True,  True,  True,  True,  False),   # +脱困
+    ('E1', True,  True,  False, False, True ),   # D2 + 预测式停等恢复（算法臂）
 ]
 
 
@@ -49,17 +50,19 @@ def _cli(args, timeout=20):
 
 
 def start_supervisor(cfg, log_path):
-    name, slow, wait, bypass, escape = cfg
+    name, slow, wait, bypass, escape, predict = cfg
     cmd = [sys.executable, SUPERVISOR, '--ros-args',
            '-p', 'use_sim_time:=true',
            '-p', f'enable_slow:={str(slow).lower()}',
            '-p', f'enable_wait:={str(wait).lower()}',
            '-p', f'enable_bypass:={str(bypass).lower()}',
-           '-p', f'enable_escape:={str(escape).lower()}']
+           '-p', f'enable_escape:={str(escape).lower()}',
+           '-p', f'enable_predict:={str(predict).lower()}']
     if os.environ.get('DECISION_DEBUG', '0') == '1':
         cmd += ['-p', 'debug_log:=true']
     log = open(log_path, 'w')
-    print(f'  supervisor {name}: slow={slow} wait={wait} bypass={bypass} escape={escape}')
+    print(f'  supervisor {name}: slow={slow} wait={wait} bypass={bypass} '
+          f'escape={escape} predict={predict}')
     return subprocess.Popen(cmd, start_new_session=True,
                             stdout=log, stderr=subprocess.STDOUT), log
 
