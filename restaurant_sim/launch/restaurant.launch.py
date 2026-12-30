@@ -17,7 +17,8 @@ def generate_launch_description():
 
     world = os.path.join(restaurant_share, 'worlds', 'restaurant.world')
     gazebo_params = os.path.join(diff_chassis_share, 'config', 'gazebo_params.yaml')
-    scenario_file = os.path.join(restaurant_share, 'config', 'scenarios.yaml')
+    default_scenario = os.path.join(restaurant_share, 'config', 'scenarios.yaml')
+    scenario_arg = LaunchConfiguration('scenario_file')
 
     urdf_file = os.path.join(diff_chassis_share, 'urdf', 'diff_chassis.urdf')
     with open(urdf_file, 'r') as f:
@@ -33,6 +34,8 @@ def generate_launch_description():
                               description='Set to "false" to run headless.'),
         DeclareLaunchArgument('enable_pedestrians', default_value='true',
                               description='Set to "false" for static mapping (no pedestrians).'),
+        DeclareLaunchArgument('scenario_file', default_value=default_scenario,
+                              description='行人场景 YAML（阶段六决策实验可用冲突场景）'),
 
         # Gazebo 服务端：加载餐厅 world（行人由 planar_move 插件经 cmd_vel 驱动，
         # 无需 state 插件的 set/get_model_state）
@@ -88,7 +91,7 @@ def generate_launch_description():
             output='screen',
             condition=IfCondition(enable_pedestrians),
             parameters=[{
-                'scenario_file': scenario_file,
+                'scenario_file': scenario_arg,
                 'use_sim_time': use_sim_time,
             }],
         ),

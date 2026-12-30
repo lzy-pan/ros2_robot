@@ -68,17 +68,21 @@ def _launch_setup(context, *args, **kwargs):
     planner = LaunchConfiguration('local_planner').perform(context)
     user_params = LaunchConfiguration('params_file').perform(context)
     params_file = _resolve_params_file(planner, user_params)
+    scenario_file = LaunchConfiguration('scenario_file').perform(context)
+    restaurant_args = {
+        'use_sim_time': use_sim_time,
+        'gui': gui,
+        'enable_pedestrians': enable_pedestrians,
+    }
+    if scenario_file:
+        restaurant_args['scenario_file'] = scenario_file
 
     return [
         # 餐厅场景（默认无行人；阶段五动态实验用 enable_pedestrians:=true）+ 底盘 + EKF
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(restaurant_share, 'launch', 'restaurant.launch.py')),
-            launch_arguments={
-                'use_sim_time': use_sim_time,
-                'gui': gui,
-                'enable_pedestrians': enable_pedestrians,
-            }.items(),
+            launch_arguments=restaurant_args.items(),
         ),
 
         # Nav2 完整栈：map_server + AMCL + planner(NavFn) + controller(DWB/MPPI)
@@ -133,5 +137,8 @@ def generate_launch_description():
         DeclareLaunchArgument('params_file', default_value='',
                               description='覆盖 Nav2 参数文件（空 = 包内 nav2_params.yaml）。'
                                           '阶段五每组实验用临时文件注入因子水平。'),
+        DeclareLaunchArgument('scenario_file', default_value='',
+                              description='行人场景 YAML（空 = restaurant_sim 默认 scenarios.yaml）。'
+                                          '阶段六决策实验用冲突场景。'),
         OpaqueFunction(function=_launch_setup),
     ])

@@ -1,15 +1,16 @@
 # 餐厅送餐机器人：SLAM 建图与动态避障仿真
 
-基于 **ROS 2 Humble + Gazebo Classic 11** 的餐厅送餐机器人仿真平台。包含自建两轮差速底盘、餐厅场景与动态行人、`slam_toolbox` 建图、Nav2 导航（AMCL + NavFn(A\*) + DWB），以及一套 L9 正交参数对比实验脚本。
+基于 **ROS 2 Humble + Gazebo Classic 11** 的餐厅送餐机器人仿真平台。包含自建两轮差速底盘、餐厅场景与动态行人、`slam_toolbox` 建图、Nav2 导航（AMCL + NavFn(A\*) + DWB），以及两层实验：L9 基线参数标定（用于冻结对照底配）与 **D0–D4 行为决策层阶梯消融实验**（论文主体）。
 
 ## 功能特性
 
 - **差速底盘**：SolidWorks 模型转 URDF，完成 ROS 1 → ROS 2 迁移；2D 激光（360 线 / 10 m）与 IMU
 - **餐厅场景**：约 9.4 m × 10 m，含桌椅、吧台与 1.65–2.5 m 通道
-- **动态行人**：3 名行人按固定路线平行往返，速度 0.25 m/s（低于机器人 0.3 m/s），主通道 1 人、桌-吧台走廊 2 人，与本车道横向错开 0.95–1.5 m；礼让默认关闭（可配置）
+- **动态行人**：3 名行人按固定路线平行往返，速度 0.25 m/s（低于机器人 0.3 m/s），主通道 1 人、桌-吧台走廊 2 人，与本车道横向错开 0.95–1.5 m；礼让默认关闭（可配置）；另有横穿、对向两类冲突场景
 - **建图**：`slam_toolbox` online_async，静态清场建图并保存
 - **导航**：Nav2 全栈，局部避障为 6 × 6 m 滚动窗口 + DWB（DWA 类）规划器
-- **实验**：Taguchi L9(3⁴) 正交表，9 组 × 5 次 × 3 类任务，自动采集成功率 / 最小安全距离 / 耗时 / 定位误差 / RTF
+- **行为决策层**：独立 Python 监督节点，四档决策（减速 / 停等 / 绕行 / 脱困），可逐档开关做消融；感知用激光聚类 + 曲线拟合识别行人
+- **实验**：Taguchi L9(3⁴) 正交表做基线参数标定；D0–D4 阶梯消融分冲突类型统计成功率 / 最小安全间距 / 耗时 / 决策触发
 
 ## 环境要求
 
@@ -30,7 +31,7 @@ ros2_robot/
 ├── diff_chassis/          # 底盘：URDF、网格、launch（sim / display / ekf）、config
 ├── restaurant_sim/        # 餐厅 world、行人模型与控制器、场景/任务配置
 ├── diff_chassis_nav/      # slam_toolbox 与 Nav2 配置、地图、slam/nav launch、baseline 脚本
-├── experiments/           # L9 实验脚本：params / metrics / run_experiment
+├── experiments/           # 实验脚本：L9 标定（run_l9）、决策层（decision_supervisor）、阶梯消融（run_decision）、指标（metrics）
 ├── docs/                  # 任务规划书
 └── README.md
 ```
@@ -147,8 +148,44 @@ python3 experiments/run_experiment.py --all --repeats 5 --task straight_channel 
 
 - 总成功率 **88.1%**（119/135），碰撞 15 次；直通道 100% / 拐角 73.3% / 窄通道 91.1%
 - 主效应排序：行人速度 `v_p`（R=0.222）> 前向仿真时长 `t_fwd`（0.156）> 障碍权重 `w_obs`（0.089）> 膨胀半径 `r_inf`（0.067）
-- 推荐组合（实测最优 #4，100% 成功 / 平均最小间距 0.876 m / 平均 27.9 s）：`v_p` 0.25 m/s、`r_inf` 0.40 m、`w_obs` 高、`t_fwd` 2.0 s，对应 `diff_chassis_nav/config/nav2_params_recommended.yaml`
+- 组合 #4（100% 成功 / 平均最小间距 0.876 m / 平均 27.9 s）**冻结为消融实验的共同底配**：`v_p` 0.25 m/s、`r_inf` 0.40 m、`w_obs` 高、`t_fwd` 2.0 s，对应 `diff_chassis_nav/config/nav2_params_recommended.yaml`
 - 明细见 [docs/任务规划书.md](docs/任务规划书.md) 阶段五、`results/l9.csv`；图表 `results/l9_heatmap.png`、`results/l9_tradeoff.png`
+
+## 决策层阶梯消融（D0–D4）
+
+| 档位 | 开启的决策 |
+|---|---|
+| D0 | 全关（仅保留监督节点链路，作对照） |
+| D1 | + 减速 SLOW |
+| D2 | + 停等 WAIT |
+| D3 | + 绕行 SIDESTEP |
+| D4 | + 脱困 ESCAPE |
+
+复现：
+
+```bash
+source /opt/ros/humble/setup.bash && source install/setup.bash
+# 横穿冲突场景（3 行人）
+python3 experiments/run_decision.py --scenario cross --tasks conflict_cross \
+        --configs D0,D1,D2,D3,D4 --output results/decision_main.csv
+# 对向冲突场景（1 行人占道；--scenario 会自动给文件名加后缀）
+python3 experiments/run_decision.py --scenario headon --tasks conflict_headon \
+        --configs D0,D2,D3,D4 --output results/decision.csv
+```
+
+结果（每档 5 次，种子 5020–5024）：
+
+| 冲突类型 | D0 | D1 | D2 | D3 | D4 |
+|---|---|---|---|---|---|
+| 横穿（3 行人）成功率 | 40% | 20% | **60%** | 20% | 60% |
+| 横穿 最小间距均值 (m) | 0.128 | 0.108 | **0.334** | 0.126 | 0.155 |
+| 对向（1 行人）成功率 | 80% | — | **100%** | 60% | 60% |
+| 对向 碰撞次数 | 1 | — | **0** | 2 | 2 |
+
+结论：两类冲突的增益都来自"停等"（各 +20 个百分点），对向场景额外把碰撞降到 0；只减速有害
+（通过窗口被拉长），绕行在两类冲突上均为负增益（行人随后会重新占道），脱困只在横穿场景救援
+绕行造成的卡死。工程默认配置取 D2（减速 + 停等），D3/D4 保留为消融臂。详见
+[docs/任务规划书.md](docs/任务规划书.md) 6.5 节。
 
 ## 关键参数
 

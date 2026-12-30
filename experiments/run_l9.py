@@ -73,13 +73,14 @@ def wait_port_free(port=11345, timeout=60):
     return False
 
 
-def launch_nav(params_file, log_path):
+def launch_nav(params_file, log_path, extra=()):
     cmd = [
         'ros2', 'launch', 'diff_chassis_nav', 'nav.launch.py',
         'gui:=false', 'use_rviz:=false', 'enable_pedestrians:=true',
     ]
     if params_file:
         cmd.append('params_file:=' + params_file)
+    cmd += list(extra)
     log = open(log_path, 'w')
     print(f'  launch: {" ".join(cmd)}')
     return subprocess.Popen(cmd, start_new_session=True,

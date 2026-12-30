@@ -55,6 +55,12 @@ TASKS = [
      'start': (-1.175, -0.5, 0.0), 'goal': (3.6, 6.5, 0.0)},
     {'id': 'narrow_passage', 'type': '窄通道',
      'start': (-3.6, 6.5, 0.0), 'goal': (-3.6, -0.5, 0.0)},
+    # 阶段六决策实验：几何与直通道相同，仅行人场景换成"真冲突"场景，
+    # 用于让减速/停等/绕行/脱困四档决策被真正触发。
+    {'id': 'conflict_cross', 'type': '横穿冲突',
+     'start': (-3.3, 3.0, 0.0), 'goal': (2.2, 3.0, 0.0)},
+    {'id': 'conflict_headon', 'type': '对向冲突',
+     'start': (-3.3, 3.0, 0.0), 'goal': (2.2, 3.0, 0.0)},
 ]
 
 # map → Gazebo world 偏移（/odom 为 world 系；teleport 用 world 坐标）

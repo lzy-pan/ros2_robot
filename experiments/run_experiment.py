@@ -13,6 +13,7 @@
 
 import argparse
 import csv
+import json
 import math
 import os
 import subprocess
@@ -29,6 +30,7 @@ from nav2_msgs.srv import ClearEntireCostmap
 from gazebo_msgs.srv import SetEntityState
 from gazebo_msgs.msg import EntityState
 from geometry_msgs.msg import Pose, Point, Quaternion, PoseStamped, PoseWithCovarianceStamped
+from std_msgs.msg import Empty, String
 
 from params import (
     L9, TASKS, MAP_TO_WORLD_OFFSET, XY_GOAL_TOLERANCE,
@@ -93,8 +95,9 @@ class ParamManager:
 class ExperimentRunner(MetricsCollector):
     """导航 + 复位 + 指标采集（继承 MetricsCollector 的订阅与指标计算）。"""
 
-    def __init__(self, pedestrian_ids):
+    def __init__(self, pedestrian_ids, use_decision=False):
         super().__init__(pedestrian_ids)
+        self.use_decision = use_decision
 
         self._client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self._set_state = self.create_client(SetEntityState, '/set_entity_state')
@@ -103,6 +106,13 @@ class ExperimentRunner(MetricsCollector):
         self._clear_global = self.create_client(
             ClearEntireCostmap, '/global_costmap/clear_entirely_global_costmap')
         self._initpose_pub = self.create_publisher(PoseWithCovarianceStamped, 'initialpose', 10)
+
+        # 决策层模式：目标与状态都走决策层的话题，不再直接占用 navigate_to_pose
+        self.dec_status = {}
+        if use_decision:
+            self._goal_pub = self.create_publisher(PoseStamped, '/decision/goal', 10)
+            self._dec_cancel_pub = self.create_publisher(Empty, '/decision/cancel', 10)
+            self.create_subscription(String, '/decision/status', self._dec_status_cb, 10)
 
         self._action_wait = 5.0
 
@@ -208,6 +218,79 @@ class ExperimentRunner(MetricsCollector):
         m = self.metrics(sim_t0, sim_t1, wall_t0, wall_t1)
         return status, sim_dur, m
 
+    # ------------------------------------------------------------------
+    # 决策层模式：目标交给决策层，读取 /decision/status
+    # ------------------------------------------------------------------
+    def _dec_status_cb(self, msg):
+        try:
+            self.dec_status = json.loads(msg.data)
+        except json.JSONDecodeError:
+            pass
+
+    def cancel_decision(self):
+        self._dec_cancel_pub.publish(Empty())
+        # 等待决策层确认取消（最多 2s）
+        t0 = time.time()
+        while time.time() - t0 < 2.0:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            if self.dec_status.get('status') == 'IDLE':
+                break
+
+    def go_to_decision(self, x, y, yaw=0.0, timeout=180.0):
+        """下发目标给决策层并等待终态。返回 (status, sim_dur, metrics)。"""
+        self.cancel_decision()
+
+        goal = PoseStamped()
+        goal.header.frame_id = 'map'
+        goal.header.stamp = self.get_clock().now().to_msg()
+        gid = goal.header.stamp.sec * 10 ** 9 + goal.header.stamp.nanosec
+        goal.pose.position = Point(x=x, y=y, z=0.0)
+        goal.pose.orientation = Quaternion(
+            x=0.0, y=0.0, z=math.sin(yaw / 2.0), w=math.cos(yaw / 2.0))
+
+        self.reset()
+        sim_t0 = self.sim_time
+        wall_t0 = self.wall_time
+
+        # 连发三帧，避免单帧丢失
+        for _ in range(3):
+            self._goal_pub.publish(goal)
+            rclpy.spin_once(self, timeout_sec=0.05)
+
+        status = 'NO_RESPONSE'
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            self.sample()
+            rclpy.spin_once(self, timeout_sec=0.05)
+            st = self.dec_status
+            if st.get('goal_id') != gid:
+                continue
+            if st.get('status') == 'DONE':
+                status = 'SUCCEEDED'
+                break
+            if st.get('status') == 'FAILED':
+                status = 'FAILED'
+                break
+        else:
+            status = 'TIMEOUT'
+            self.cancel_decision()
+
+        self.sample()
+        sim_t1 = self.sim_time
+        wall_t1 = self.wall_time
+        sim_dur = (sim_t1 - sim_t0) if (sim_t0 is not None and sim_t1 is not None) else float('nan')
+        m = self.metrics(sim_t0, sim_t1, wall_t0, wall_t1) or {}
+        st = self.dec_status
+        m.update({
+            'trig_slow': st.get('trig_slow', 0),
+            'trig_wait': st.get('trig_wait', 0),
+            'trig_bypass': st.get('trig_bypass', 0),
+            'trig_escape': st.get('trig_escape', 0),
+            'wait_time_s': st.get('wait_time', 0.0),
+            'mode_switches': st.get('switches', 0),
+        })
+        return status, sim_dur, m
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -223,6 +306,11 @@ def main():
     parser.add_argument('--baseline', action='store_true',
                         help='不套用 L9 因子，使用 nav2_params.yaml 当前参数（pilot 验证）')
     parser.add_argument('--append', action='store_true', help='追加写入已有 CSV')
+    parser.add_argument('--decision', action='store_true',
+                        help='目标经决策层（/decision/goal）下发，并记录决策计数')
+    parser.add_argument('--dec-config', default='',
+                        help='决策配置标签（D0-D4），写入 CSV 便于分组')
+    parser.add_argument('--timeout', type=float, default=120.0, help='单次导航超时（秒）')
     args = parser.parse_args()
 
     if args.discover:
@@ -240,7 +328,7 @@ def main():
         combos = list(range(len(L9))) if args.all else ([args.combo] if args.combo is not None else [0])
 
     rclpy.init()
-    runner = ExperimentRunner(pids)
+    runner = ExperimentRunner(pids, use_decision=args.decision)
     pm = ParamManager()
 
     # 等待首帧数据
@@ -261,6 +349,9 @@ def main():
         'yaw_err_mean_deg', 'yaw_err_max_deg',
         'osc_count', 'rtf',
     ]
+    if args.decision:
+        fieldnames += ['dec_config', 'trig_slow', 'trig_wait', 'trig_bypass',
+                       'trig_escape', 'wait_time_s', 'mode_switches']
     has_header = (args.append and os.path.exists(args.output)
                   and os.path.getsize(args.output) > 0)
     out = open(args.output, 'a' if args.append else 'w', newline='')
@@ -287,7 +378,8 @@ def main():
             pm.reseed_pedestrians(seed)
             runner.reset_robot(*task['start'][:2], yaw=task['start'][2], settle=args.settle)
 
-            status, sim_dur, m = runner.go_to(*task['goal'])
+            status, sim_dur, m = (runner.go_to_decision(*task['goal'], timeout=args.timeout)
+                                  if args.decision else runner.go_to(*task['goal']))
             m = m or {}
             success = (status == 'SUCCEEDED') and not m.get('collision', False)
 
@@ -310,11 +402,24 @@ def main():
                 'osc_count': m.get('osc_count', 0),
                 'rtf': round(m.get('rtf', float('nan')), 3),
             }
+            if args.decision:
+                rec.update({
+                    'dec_config': args.dec_config,
+                    'trig_slow': m.get('trig_slow', 0),
+                    'trig_wait': m.get('trig_wait', 0),
+                    'trig_bypass': m.get('trig_bypass', 0),
+                    'trig_escape': m.get('trig_escape', 0),
+                    'wait_time_s': m.get('wait_time_s', 0.0),
+                    'mode_switches': m.get('mode_switches', 0),
+                })
             writer.writerow(rec)
             out.flush()
             print(f'  repeat {r} seed={seed} -> {status} '
                   f'dur={rec["duration_sim_s"]}s min_dist={rec["min_ped_dist_m"]}m '
-                  f'coll={rec["collision"]} succ={success}')
+                  f'coll={rec["collision"]} succ={success}'
+                  + (f' trig={rec["trig_slow"]}/{rec["trig_wait"]}/'
+                     f'{rec["trig_bypass"]}/{rec["trig_escape"]}'
+                     f' wait={rec["wait_time_s"]}s' if args.decision else ''))
             if os.environ.get('DUMP_TRAJ'):
                 import csv as _csv
                 path = f'/tmp/traj_{cidx}_{task["id"]}_{r}.csv'
